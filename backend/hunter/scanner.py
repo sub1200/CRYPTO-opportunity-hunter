@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -181,6 +182,13 @@ def run_scan(
             doc = SignalDocument(**sig)
             if existing:
                 doc.status = existing.get("status", "ACTIVE")
+            already_tracking = db.find_active_signal(
+                conn, sig["exchange"], sig["market_type"], sig["symbol"], sig["direction"], exclude_id=sig["id"]
+            )
+            if not existing and already_tracking:
+                # Same setup is already being tracked (different hour bucket) — skip
+                # the duplicate; the lifecycle loop below keeps its price fresh.
+                continue
             db.save_signal(conn, doc)
             if not existing:
                 new_signals.append(sig)
@@ -210,7 +218,32 @@ def run_scan(
         return None
 
     updated_signals: List[Dict[str, Any]] = []
+    now_iso = utcnow_iso()
+    ttl_hours = float(getattr(settings, "signal_ttl_hours", 48) or 0)
+    configured = {str(e).lower() for e in settings.exchanges}
     for sig in active:
+        # Expire signals older than the TTL, or from venues we no longer scan, so the
+        # ACTIVE list never fills up with rows whose price can never move again.
+        expired = False
+        if configured and str(sig.get("exchange", "")).lower() not in configured:
+            expired = True
+        elif ttl_hours > 0:
+            try:
+                created = datetime.fromisoformat(str(sig.get("created_at", "")).replace("Z", "+00:00"))
+                age_h = (datetime.now(timezone.utc) - created).total_seconds() / 3600.0
+                expired = age_h > ttl_hours
+            except (ValueError, TypeError):
+                expired = False
+        if expired:
+            sig["status"] = "EXPIRED"
+            sig["updated_at"] = now_iso
+            try:
+                db.save_signal(conn, SignalDocument(**sig))
+            except Exception:
+                db.update_signal_status(conn, sig["id"], "EXPIRED")
+            updated_signals.append({"id": sig["id"], "symbol": sig["symbol"], "status": "EXPIRED", "events": ["expired"]})
+            continue
+
         price = price_for(sig["exchange"], sig["market_type"], sig["symbol"])
         if price is None:
             continue
@@ -226,17 +259,21 @@ def run_scan(
                     break
         result = evaluate_signal(sig, price, opposite_structure=opposite)
         events = result["events"]
-        if price is not None:
+        price_changed = sig.get("price") != price
+        status_changed = result["status"] != sig.get("status")
+        if price_changed:
             sig["price"] = price
-        if result["status"] != sig.get("status"):
+        if status_changed:
             sig["status"] = result["status"]
-            sig["updated_at"] = utcnow_iso()
             if result["status"] == "INVALIDATED":
                 sig["state"] = "INVALIDATED"
+        if price_changed or status_changed:
+            sig["updated_at"] = now_iso
             try:
                 db.save_signal(conn, SignalDocument(**sig))
             except Exception:
                 db.update_signal_status(conn, sig["id"], result["status"])
+        if status_changed:
             updated_signals.append({"id": sig["id"], "symbol": sig["symbol"], "status": result["status"], "events": events})
         for ev in events:
             if notifier:

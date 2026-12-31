@@ -122,6 +122,7 @@ class Settings:
     max_symbols: int = 40
     min_quote_volume: float = 5_000_000
     min_score: float = 65.0
+    signal_ttl_hours: float = 48.0
     min_agreement: float = 0.5
     timeframes: List[str] = field(default_factory=lambda: list(ALL_TIMEFRAMES))
     skip_orderbook: bool = False
@@ -170,6 +171,7 @@ def build_settings(env: Dict[str, str] | None = None) -> Settings:
         max_symbols=int(env.get("HUNTER_MAX_SYMBOLS", "40")),
         min_quote_volume=float(env.get("HUNTER_MIN_QUOTE_VOLUME", "5000000")),
         min_score=float(env.get("HUNTER_MIN_SCORE", "65")),
+        signal_ttl_hours=float(env.get("HUNTER_SIGNAL_TTL_HOURS", "48")),
         min_agreement=float(env.get("HUNTER_MIN_AGREEMENT", "0.5")),
         timeframes=_as_list(env.get("HUNTER_TIMEFRAMES"), list(ALL_TIMEFRAMES)),
         skip_orderbook=_as_bool(env.get("HUNTER_SKIP_ORDERBOOK"), False),

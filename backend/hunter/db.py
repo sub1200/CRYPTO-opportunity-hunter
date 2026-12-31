@@ -231,6 +231,31 @@ def active_signals(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
     return [json.loads(r["payload"]) for r in rows]
 
 
+def find_active_signal(
+    conn: sqlite3.Connection,
+    exchange: str,
+    market_type: str,
+    symbol: str,
+    direction: str,
+    exclude_id: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    rows = conn.execute(
+        """SELECT payload FROM signals
+           WHERE status='ACTIVE' AND exchange=? AND market_type=? AND symbol=? AND direction=?
+           ORDER BY created_at DESC LIMIT 5""",
+        (exchange, market_type, symbol, direction.upper()),
+    ).fetchall()
+    for r in rows:
+        try:
+            doc = json.loads(r["payload"])
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if exclude_id and doc.get("id") == exclude_id:
+            continue
+        return doc
+    return None
+
+
 def latest_signals_by_symbol(conn: sqlite3.Connection, within_hours: int = 24) -> List[Dict[str, Any]]:
     rows = conn.execute(
         "SELECT * FROM signals ORDER BY created_at DESC LIMIT 200"
