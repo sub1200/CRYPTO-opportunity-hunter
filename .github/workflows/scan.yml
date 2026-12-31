@@ -42,7 +42,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_ENABLED: ${{ secrets.TELEGRAM_BOT_TOKEN != '' && secrets.TELEGRAM_CHAT_ID != '' }}
-          HUNTER_EXCHANGES: "okx,gate,bitget"   # binance/bybit block US GitHub runners (451/403)
+          HUNTER_EXCHANGES: "okx,gate"   # binance/bybit block US GitHub runners (451/403)
           HUNTER_MAX_SYMBOLS: ${{ github.event.inputs.limit || '25' }}
           HUNTER_MIN_QUOTE_VOLUME: "10000000"
           HUNTER_MIN_SCORE: "65"
