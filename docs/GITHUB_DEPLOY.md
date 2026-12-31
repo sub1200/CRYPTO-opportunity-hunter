@@ -107,3 +107,19 @@ If your repository name or username changes, update:
 - `mobile/lib/core/config.dart` → `githubOwner`, `githubRepo`
 - `.github/workflows/*.yml` (no repo name hard-coded, but keep the workflow files)
 - README links (optional)
+
+## 7. Runner region note (important)
+
+GitHub-hosted runners run in the US (Azure), and **Binance and Bybit block US IPs**
+(`451 Restricted location` / `403 CloudFront`). The workflow therefore scans **OKX + Gate**:
+
+```yaml
+HUNTER_EXCHANGES: "okx,gate"
+```
+
+Verified from a GitHub runner: `okx`, `gate`, `kucoin`, `bitget`, `kraken`, `coinbase` → 200;
+`binance` → 451; `bybit` → 403. (Bitget spot also rejects the 30m/2h timeframes and lists
+tokenized stocks, so it was dropped.)
+
+A scan of 25 symbols takes ~70–90 s on a runner. If you run the backend on a non-US VPS/Kali,
+you can use `HUNTER_EXCHANGES="binance,bybit"` there — see `docs/KALI_DEPLOY.md`.
