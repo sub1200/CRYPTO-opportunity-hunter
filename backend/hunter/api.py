@@ -1,0 +1,341 @@
+"""Read-only FastAPI service exposing the analysis engine."""
+from __future__ import annotations
+
+import logging
+import time
+from collections import deque
+from typing import Any, Dict, Optional
+
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from . import __version__, db
+from .config import Settings, get_settings
+from .engine import analyze_symbol
+from .exchanges import ExchangeManager
+from .models import utcnow_iso
+from .paper import paper_stats
+
+logger = logging.getLogger(__name__)
+
+DISCLAIMER = "Analysis only. Not financial advice. No automatic trading. No trading API keys."
+
+
+def _normalise_symbol(symbol: str, quote: str) -> str:
+    s = symbol.strip().upper()
+    if "/" in s:
+        return s
+    if s.endswith(quote) and len(s) > len(quote):
+        return f"{s[:-len(quote)]}/{quote}"
+    return s
+
+
+def create_app(
+    settings: Optional[Settings] = None,
+    conn=None,
+    manager: Optional[ExchangeManager] = None,
+) -> FastAPI:
+    settings = settings or get_settings()
+    shared: Dict[str, Any] = {
+        "conn": conn,
+        "manager": manager,
+        "analysis_cache": {},
+        "rate": {},
+    }
+
+    app = FastAPI(
+        title="Crypto Opportunity Hunter AI",
+        version=__version__,
+        description=(
+            "Read-only market analysis API. Detects early accumulation, volume/liquidity anomalies, "
+            "breakouts, sweeps, structure changes and derivatives activity. Analysis only — no trading."
+        ),
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["GET", "OPTIONS"],
+        allow_headers=["*"],
+    )
+    app.state.shared = shared
+
+    def get_conn():
+        if shared["conn"] is None:
+            shared["conn"] = db.init_db()
+        return shared["conn"]
+
+    def get_manager() -> ExchangeManager:
+        if shared["manager"] is None:
+            shared["manager"] = ExchangeManager(settings)
+        return shared["manager"]
+
+    @app.middleware("http")
+    async def rate_limit(request: Request, call_next):
+        if settings.rate_limit_per_min > 0:
+            ip = request.client.host if request.client else "unknown"
+            now = time.time()
+            bucket = shared["rate"].setdefault(ip, deque())
+            while bucket and now - bucket[0] > 60.0:
+                bucket.popleft()
+            if len(bucket) >= settings.rate_limit_per_min:
+                return JSONResponse(
+                    status_code=429,
+                    content={"error": "rate_limited", "detail": "Too many requests", "time": utcnow_iso()},
+                )
+            bucket.append(now)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error_handler(request: Request, exc: StarletteHTTPException):
+        detail = exc.detail
+        if isinstance(detail, dict) and "error" in detail:
+            content = {"error": detail["error"], "detail": detail.get("detail"), "time": utcnow_iso()}
+        else:
+            content = {"error": "http_error", "detail": str(detail), "time": utcnow_iso()}
+        return JSONResponse(status_code=exc.status_code, content=content)
+
+    @app.exception_handler(Exception)
+    async def unhandled_error_handler(request: Request, exc: Exception):
+        logger.exception("unhandled API error on %s", request.url.path)
+        return JSONResponse(
+            status_code=500,
+            content={"error": "internal_error", "detail": type(exc).__name__, "time": utcnow_iso()},
+        )
+
+    # ------------------------------------------------------------------ routes
+    @app.get("/")
+    def root():
+        return {
+            "name": "Crypto Opportunity Hunter AI",
+            "version": __version__,
+            "docs": "/docs",
+            "openapi": "/openapi.json",
+            "disclaimer": DISCLAIMER,
+        }
+
+    @app.get("/health")
+    def health():
+        conn_ = get_conn()
+        db_status = "ok"
+        try:
+            conn_.execute("SELECT 1").fetchone()
+        except Exception:
+            db_status = "error"
+        last_scan = None
+        try:
+            last_scan = db.latest_scan(conn_)
+        except Exception:
+            last_scan = None
+        return {
+            "status": "ok" if db_status == "ok" else "degraded",
+            "version": __version__,
+            "time": utcnow_iso(),
+            "database": db_status,
+            "last_scan": last_scan,
+            "exchanges_configured": settings.exchanges,
+            "market_types": settings.market_types,
+            "timeframes": settings.timeframes,
+            "telegram_enabled": bool(settings.telegram_enabled and settings.telegram_bot_token),
+            "disclaimer": DISCLAIMER,
+        }
+
+    @app.get("/api/v1/markets")
+    def markets(
+        exchange: Optional[str] = Query(None),
+        market_type: Optional[str] = Query(None),
+        limit: int = Query(50, ge=1, le=500),
+        sort: str = Query("quote_volume_24h"),
+    ):
+        rows = db.list_markets(get_conn(), exchange=exchange, market_type=market_type, limit=limit, sort=sort)
+        return {"count": len(rows), "generated_at": utcnow_iso(), "items": rows}
+
+    @app.get("/api/v1/opportunities")
+    def opportunities(
+        direction: Optional[str] = Query(None),
+        min_score: Optional[float] = Query(None, ge=0, le=100),
+        limit: int = Query(50, ge=1, le=200),
+    ):
+        conn_ = get_conn()
+        items = db.get_kv(conn_, "last_opportunities", None)
+        if not items:
+            items = db.list_signals(conn_, direction=direction, status="ACTIVE",
+                                    min_score=min_score, limit=limit)
+            for it in items:
+                it.setdefault("score", it.get("opportunity_score"))
+                it.setdefault("has_signal", True)
+        if direction:
+            items = [i for i in items if (i.get("direction") or "").upper() == direction.upper()]
+        if min_score is not None:
+            items = [i for i in items if (i.get("score") or 0) >= min_score]
+        items = sorted(items, key=lambda i: i.get("score") or 0, reverse=True)[:limit]
+        return {"count": len(items), "generated_at": utcnow_iso(), "items": items}
+
+    @app.get("/api/v1/signals")
+    def signals(
+        direction: Optional[str] = Query(None),
+        status: Optional[str] = Query(None),
+        state: Optional[str] = Query(None),
+        symbol: Optional[str] = Query(None),
+        min_score: Optional[float] = Query(None, ge=0, le=100),
+        limit: int = Query(50, ge=1, le=200),
+        offset: int = Query(0, ge=0),
+    ):
+        conn_ = get_conn()
+        sym = _normalise_symbol(symbol, settings.quote) if symbol else None
+        rows = db.list_signals(conn_, direction=direction, status=status, state=state, symbol=sym,
+                               min_score=min_score, limit=limit, offset=offset)
+        total = db.count_signals(conn_, direction=direction, status=status, state=state, symbol=sym)
+        return {"count": len(rows), "total": total, "limit": limit, "offset": offset, "items": rows}
+
+    @app.get("/api/v1/signals/{signal_id}")
+    def signal_detail(signal_id: str):
+        doc = db.get_signal(get_conn(), signal_id)
+        if not doc:
+            raise HTTPException(status_code=404, detail={"error": "signal_not_found", "detail": signal_id})
+        return doc
+
+    @app.get("/api/v1/regime")
+    def regime():
+        data = db.get_kv(get_conn(), "last_regime", None)
+        return {"generated_at": utcnow_iso(), "regime": data}
+
+    @app.get("/api/v1/news")
+    def news(symbol: Optional[str] = Query(None), limit: int = Query(20, ge=1, le=100)):
+        items = db.list_news(get_conn(), symbol=symbol, limit=limit)
+        return {"count": len(items), "items": items}
+
+    @app.get("/api/v1/candles/{symbol:path}")
+    def candles(
+        symbol: str,
+        exchange: Optional[str] = Query(None),
+        market_type: Optional[str] = Query(None),
+        timeframe: str = Query("1h"),
+        limit: int = Query(200, ge=20, le=500),
+    ):
+        if timeframe not in ("5m", "15m", "30m", "1h", "2h", "4h"):
+            raise HTTPException(status_code=422, detail={"error": "bad_timeframe", "detail": timeframe})
+        sym = _normalise_symbol(symbol, settings.quote)
+        ex = (exchange or settings.exchanges[0]).lower()
+        mt = (market_type or settings.market_types[0]).lower()
+        try:
+            df = get_manager().fetch_ohlcv(ex, mt, sym, timeframe, limit=limit)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail={"error": "exchange_unavailable", "detail": type(exc).__name__})
+        if df is None or df.empty:
+            raise HTTPException(status_code=404, detail={"error": "candles_not_found", "detail": sym})
+        rows = [
+            [int(r.ts), float(r.open), float(r.high), float(r.low), float(r.close), float(r.volume)]
+            for r in df.itertuples()
+        ]
+        return {"symbol": sym, "exchange": ex, "market_type": mt, "timeframe": timeframe,
+                "generated_at": utcnow_iso(), "candles": rows}
+
+    @app.get("/api/v1/market/{symbol:path}")
+    def market_detail(
+        symbol: str,
+        exchange: Optional[str] = Query(None),
+        market_type: Optional[str] = Query(None),
+    ):
+        sym = _normalise_symbol(symbol, settings.quote)
+        ex = (exchange or settings.exchanges[0]).lower()
+        mt = (market_type or ("swap" if "swap" in settings.market_types and sym.endswith(":USDT") else settings.market_types[0])).lower()
+        try:
+            tickers = get_manager().fetch_tickers(ex, mt)
+        except Exception:
+            raise HTTPException(status_code=502, detail={"error": "exchange_unavailable", "detail": f"{ex}:{mt}"})
+        ticker = tickers.get(sym)
+        if not ticker:
+            raise HTTPException(status_code=404, detail={"error": "market_not_found", "detail": f"{sym} on {ex}:{mt}"})
+        stored = db.latest_analysis(get_conn(), sym, ex)
+        summary = None
+        if stored:
+            summary = {
+                "score": stored.get("score"),
+                "category": stored.get("category"),
+                "direction": stored.get("direction"),
+                "confidence": stored.get("confidence"),
+                "state": stored.get("state"),
+                "generated_at": stored.get("generated_at"),
+            }
+        return {
+            "symbol": sym,
+            "exchange": ex,
+            "market_type": mt,
+            "price": ticker.get("last"),
+            "change_24h": ticker.get("percentage"),
+            "high_24h": ticker.get("high"),
+            "low_24h": ticker.get("low"),
+            "quote_volume_24h": ticker.get("quoteVolume"),
+            "updated_at": utcnow_iso(),
+            "analysis_summary": summary,
+        }
+
+    @app.get("/api/v1/analysis/{symbol:path}")
+    def analysis_detail(
+        symbol: str,
+        exchange: Optional[str] = Query(None),
+        market_type: Optional[str] = Query(None),
+        live: bool = Query(True),
+    ):
+        sym = _normalise_symbol(symbol, settings.quote)
+        ex = (exchange or settings.exchanges[0]).lower()
+        mt = (market_type or ("swap" if sym.endswith(":USDT") else settings.market_types[0])).lower()
+        key = f"{ex}:{mt}:{sym}"
+        cache = shared["analysis_cache"]
+        now = time.time()
+        if live and key in cache and now - cache[key][0] < 60:
+            return cache[key][1]
+        if live:
+            try:
+                res = analyze_symbol(get_manager(), ex, mt, sym, settings=settings)
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail={"error": "analysis_failed", "detail": type(exc).__name__})
+            if res.get("error"):
+                raise HTTPException(status_code=404, detail={"error": res["error"], "detail": sym})
+            cache[key] = (now, res)
+            return res
+        stored = db.latest_analysis(get_conn(), sym, ex)
+        if not stored:
+            raise HTTPException(status_code=404, detail={"error": "no_stored_analysis", "detail": sym})
+        return stored
+
+    @app.get("/api/v1/performance")
+    def performance():
+        conn_ = get_conn()
+        return {
+            "generated_at": utcnow_iso(),
+            "paper": paper_stats(conn_),
+            "backtest": db.latest_backtest(conn_),
+            "disclaimer": "Backtest and paper metrics are historical simulations. Small samples are not meaningful.",
+        }
+
+    @app.get("/api/v1/settings")
+    def settings_view():
+        return {
+            "version": __version__,
+            "timeframes": settings.timeframes,
+            "exchanges": settings.exchanges,
+            "quote": settings.quote,
+            "market_types": settings.market_types,
+            "max_symbols": settings.max_symbols,
+            "min_quote_volume": settings.min_quote_volume,
+            "thresholds": {"min_score": settings.min_score, "min_agreement": settings.min_agreement},
+            "weights": settings.weights,
+            "timeframe_weights": settings.tf_weights,
+            "rr_targets": settings.rr_targets,
+            "costs": {"fee_bps": settings.fee_bps, "slippage_bps": settings.slippage_bps,
+                      "funding_bps_per_8h": settings.funding_bps_per_8h},
+            "telegram_enabled": bool(settings.telegram_enabled and settings.telegram_bot_token),
+            "analysis_only": True,
+            "automatic_trading": False,
+            "disclaimer": DISCLAIMER,
+        }
+
+    return app
+
+
+app = None  # populated lazily by `hunter.api:create_app` (see scripts/serve.py)

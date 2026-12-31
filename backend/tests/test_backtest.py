@@ -1,0 +1,73 @@
+"""Backtest correctness tests (no look-ahead, costs, metrics, walk-forward)."""
+from conftest import make_candles
+from hunter.backtest import BacktestConfig, compute_metrics, run_backtest, walk_forward
+from hunter.config import Settings
+from hunter.indicators import compute_indicators
+
+
+def test_compute_metrics_on_known_trades():
+    trades = [
+        {"pnl": 10.0, "return_pct": 1.0, "bars_held": 2},
+        {"pnl": -5.0, "return_pct": -0.5, "bars_held": 3},
+        {"pnl": 20.0, "return_pct": 2.0, "bars_held": 1},
+    ]
+    equity = [1000.0, 1010.0, 1005.0, 1025.0]
+    m = compute_metrics(trades, equity, 1000.0)
+    assert m["sample_size"] == 3
+    assert m["sample_adequate"] is False
+    assert abs(m["win_rate"] - 2 / 3) < 1e-4
+    assert m["profit_factor"] == 6.0
+    assert abs(m["expectancy"] - 25.0 / 3) < 1e-3
+    assert m["average_win"] == 15.0
+    assert m["average_loss"] == -5.0
+    # peak 1010 -> trough 1005 = 0.495%
+    assert abs(m["max_drawdown_pct"] - (5.0 / 1010.0 * 100.0)) < 0.01
+    assert m["total_return_pct"] == 2.5
+
+
+def test_backtest_empty_data():
+    res = run_backtest(None, BacktestConfig())
+    assert res["metrics"]["sample_size"] == 0
+    assert res["equity_curve"] == [1000.0]
+
+
+def test_backtest_no_lookahead_entries_strictly_after_signal():
+    df = compute_indicators(make_candles(360, trend=0.0008, noise=0.005, seed=3))
+    cfg = BacktestConfig(min_score=0.0, min_agreement=0.0, window=100, max_holding_bars=8,
+                         entry_expiry_bars=3, notional=1000.0)
+    res = run_backtest(df, cfg, Settings(db_path=":memory:"))
+    assert res["metrics"]["sample_size"] > 0
+    for t in res["trades"]:
+        assert t["entry_bar"] > t["signal_bar"], "entry must occur strictly after the signal bar"
+        assert t["entry_ts"] > t["signal_ts"]
+        assert t["bars_held"] >= 1
+
+
+def test_fees_reduce_returns():
+    df = compute_indicators(make_candles(360, trend=0.0008, noise=0.005, seed=3))
+    base = BacktestConfig(min_score=0.0, min_agreement=0.0, window=100, max_holding_bars=8)
+    no_fee = run_backtest(df, BacktestConfig(**{**base.__dict__, "fee_bps": 0.0}), Settings(db_path=":memory:"))
+    high_fee = run_backtest(df, BacktestConfig(**{**base.__dict__, "fee_bps": 100.0}), Settings(db_path=":memory:"))
+    assert no_fee["metrics"]["sample_size"] == high_fee["metrics"]["sample_size"]
+    assert no_fee["equity_curve"][-1] > high_fee["equity_curve"][-1]
+
+
+def test_swap_funding_is_charged():
+    df = compute_indicators(make_candles(360, trend=0.0008, noise=0.005, seed=3))
+    base = BacktestConfig(min_score=0.0, min_agreement=0.0, window=100, max_holding_bars=8)
+    spot = run_backtest(df, BacktestConfig(**{**base.__dict__, "is_swap": False}), Settings(db_path=":memory:"))
+    swap = run_backtest(df, BacktestConfig(**{**base.__dict__, "is_swap": True,
+                                               "funding_bps_per_8h": 10.0}), Settings(db_path=":memory:"))
+    assert spot["equity_curve"][-1] > swap["equity_curve"][-1]
+
+
+def test_walk_forward_returns_folds_and_oos():
+    df = compute_indicators(make_candles(700, trend=0.0006, noise=0.006, seed=11))
+    cfg = BacktestConfig(min_score=60.0, window=100, max_holding_bars=8)
+    wf = walk_forward(df, cfg, folds=2, param_grid=[0.0, 65.0], settings=Settings(db_path=":memory:"))
+    assert len(wf["folds"]) == 2
+    for fold in wf["folds"]:
+        assert fold["chosen_min_score"] in (0.0, 65.0)
+        assert "out_of_sample" in fold
+    assert "out_of_sample" in wf
+    assert wf["total_oos_trades"] == wf["out_of_sample"]["sample_size"]

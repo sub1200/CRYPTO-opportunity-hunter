@@ -1,0 +1,24 @@
+{
+ "symbol": "BTC/USDT",
+ "exchange": "binance",
+ "market_type": "spot",
+ "timeframe": "1h",
+ "bars": 699,
+ "metrics": {
+  "sample_size": 27,
+  "sample_adequate": false,
+  "win_rate": 0.3704,
+  "profit_factor": 0.814,
+  "average_return_pct": -0.2133,
+  "expectancy": -2.1326,
+  "average_win": 25.2662,
+  "average_loss": -18.2495,
+  "max_drawdown_pct": 12.943,
+  "total_return_pct": -5.758,
+  "average_bars_held": 18.22,
+  "ending_equity": 942.42,
+  "note": "Simulated results on historical candles, net of fees/slippage/funding. Not a guarantee."
+ },
+ "generated_at": "2026-12-31T13:31:28Z",
+ "disclaimer": "Simulated historical results. Not a guarantee of future performance."
+}

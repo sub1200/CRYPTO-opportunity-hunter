@@ -1,0 +1,70 @@
+name: Market Scan
+
+# Scheduled scans are free-tier friendly: GitHub may delay or skip runs under load.
+# 10-minute cadence is the practical sweet spot on a free public repository
+# (GitHub's minimum is 5 min, but 5-min runs are usually delayed anyway and burn quota).
+# Switch to "*/5 * * * *" only if you really need it and can live with the delays.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Max symbols to scan"
+        required: false
+        default: "25"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: market-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Run market scan
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_ENABLED: ${{ secrets.TELEGRAM_BOT_TOKEN != '' && secrets.TELEGRAM_CHAT_ID != '' }}
+          HUNTER_EXCHANGES: "binance,bybit"
+          HUNTER_MAX_SYMBOLS: ${{ github.event.inputs.limit || '25' }}
+          HUNTER_MIN_QUOTE_VOLUME: "10000000"
+          HUNTER_MIN_SCORE: "65"
+          HUNTER_DB_PATH: "backend/data/hunter.sqlite"
+        run: python backend/scripts/run_scan.py
+
+      - name: Commit JSON artifacts
+        run: |
+          git config user.name "crypto-hunter-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add docs/data
+          if git diff --cached --quiet; then
+            echo "No artifact changes"
+          else
+            git commit -m "chore: update market scan artifacts [skip ci]"
+            git push
+          fi
+
+      - name: Upload scan artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scan-artifacts
+          path: docs/data
+          retention-days: 7
