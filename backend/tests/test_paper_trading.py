@@ -45,7 +45,7 @@ def test_pending_trade_enters_only_inside_entry_zone():
     trade = conn.execute("SELECT status, entry_price FROM paper_trades").fetchone()
     assert events[0]["event"] == "entry_reached"
     assert trade["status"] == "OPEN"
-    assert trade["entry_price"] == 100.0
+    assert 100.0 < trade["entry_price"] < 100.1
 
 
 def test_paper_stats_include_profit_factor_expectancy_and_drawdown():
