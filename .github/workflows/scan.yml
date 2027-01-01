@@ -1,9 +1,8 @@
 name: Market Scan
 
 # Scheduled scans are free-tier friendly: GitHub may delay or skip runs under load.
-# 10-minute cadence is the practical sweet spot on a free public repository
-# (GitHub's minimum is 5 min, but 5-min runs are usually delayed anyway and burn quota).
-# Switch to "*/5 * * * *" only if you really need it and can live with the delays.
+# Always scan the current main branch, not the possibly stale commit captured when
+# a scheduled event was queued. GitHub can delay scheduled jobs for hours.
 on:
   schedule:
     - cron: "*/10 * * * *"
@@ -27,6 +26,9 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -49,17 +51,36 @@ jobs:
           HUNTER_DB_PATH: "backend/data/hunter.sqlite"
         run: python backend/scripts/run_scan.py
 
-      - name: Commit JSON artifacts
+      - name: Commit and publish JSON artifacts safely
         run: |
           git config user.name "crypto-hunter-bot"
           git config user.email "actions@users.noreply.github.com"
           git add docs/data
           if git diff --cached --quiet; then
             echo "No artifact changes"
-          else
-            git commit -m "chore: update market scan artifacts [skip ci]"
-            git push
+            exit 0
           fi
+
+          git commit -m "chore: update market scan artifacts [skip ci]"
+
+          # Rebase the generated artifact commit on the latest main before pushing.
+          # Retry if another commit lands between fetch and push. Never force-push.
+          for attempt in 1 2 3; do
+            git fetch origin main
+            if ! git rebase origin/main; then
+              git rebase --abort
+              echo "Could not safely rebase scan artifacts onto latest main."
+              exit 1
+            fi
+            if git push origin HEAD:main; then
+              echo "Published scan artifacts successfully."
+              exit 0
+            fi
+            echo "main moved during publish; retrying (attempt $attempt/3)."
+          done
+
+          echo "Could not publish scan artifacts after 3 attempts."
+          exit 1
 
       - name: Upload scan artifacts
         if: always()
