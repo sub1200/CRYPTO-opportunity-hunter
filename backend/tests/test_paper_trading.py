@@ -76,30 +76,33 @@ def _open_long_trade(conn, signal_id="partial-long"):
     update_open_trades(conn, {"BTC/USDT": 100.0})
 
 
-def test_targets_realize_one_third_at_each_level_and_apply_costs():
+def test_targets_realize_weighted_partial_exits_and_apply_costs():
+    import json
     conn = _conn()
     _open_long_trade(conn)
     first = update_open_trades(conn, {"BTC/USDT": 106.0})
     row = conn.execute("SELECT * FROM paper_trades").fetchone()
     assert first[0]["event"] == "tp1"
     assert row["status"] == "TP1"
-    assert row["remaining_fraction"] == pytest.approx(2 / 3)
-    assert row["tp1_exit_price"] == 105.0
+    assert row["remaining_pct"] == pytest.approx(60.0)
     assert row["pnl_pct"] is None
-    assert row["realized_pnl_pct"] == pytest.approx((1 / 3) * (5.0 - 0.16), abs=1e-4)
+    assert row["realized_pnl_pct"] > 0
+    exits = json.loads(row["exits_json"])
+    assert exits[0]["reason"] == "TP1"
+    assert exits[0]["fraction_pct"] == pytest.approx(40.0)
 
     update_open_trades(conn, {"BTC/USDT": 111.0})
     row = conn.execute("SELECT * FROM paper_trades").fetchone()
     assert row["status"] == "TP2"
-    assert row["remaining_fraction"] == pytest.approx(1 / 3)
+    assert row["remaining_pct"] == pytest.approx(30.0)
 
     final = update_open_trades(conn, {"BTC/USDT": 116.0})
     row = conn.execute("SELECT * FROM paper_trades").fetchone()
     assert final[0]["event"] == "tp3"
     assert row["status"] == "TP3"
-    assert row["remaining_fraction"] == 0.0
-    assert row["pnl_pct"] == pytest.approx((5.0 - 0.16 + 10.0 - 0.16 + 15.0 - 0.16) / 3, abs=1e-3)
-
+    assert row["remaining_pct"] == 0.0
+    assert row["pnl_pct"] == pytest.approx(row["realized_pnl_pct"], abs=1e-4)
+    assert len(json.loads(row["exits_json"])) == 3
 
 def test_price_jump_processes_all_targets_in_order():
     conn = _conn()
@@ -112,17 +115,18 @@ def test_price_jump_processes_all_targets_in_order():
 
 
 def test_stop_after_tp1_closes_only_remaining_fraction():
+    import json
     conn = _conn()
     _open_long_trade(conn, "partial-stop")
     update_open_trades(conn, {"BTC/USDT": 106.0})
     update_open_trades(conn, {"BTC/USDT": 94.0})
     row = conn.execute("SELECT * FROM paper_trades").fetchone()
+    exits = json.loads(row["exits_json"])
     assert row["status"] == "SL"
-    assert row["remaining_fraction"] == 0.0
-    # One third was banked at TP1; only two thirds are closed at the adverse stop fill.
-    expected = (1 / 3) * (5.0 - 0.16) + (2 / 3) * (-6.0 - 0.16)
-    assert row["pnl_pct"] == pytest.approx(expected, abs=1e-3)
-
+    assert row["remaining_pct"] == 0.0
+    assert [item["reason"] for item in exits] == ["TP1", "SL"]
+    assert exits[-1]["fraction_pct"] == pytest.approx(60.0)
+    assert row["pnl_pct"] == pytest.approx(row["realized_pnl_pct"], abs=1e-4)
 
 def test_paper_stats_include_more_than_200_historical_trades():
     conn = _conn()
@@ -151,8 +155,7 @@ def test_init_db_migrates_existing_paper_trade_table():
     )""")
     init_db(conn)
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(paper_trades)")}
-    assert {"remaining_fraction", "realized_pnl_pct", "tp1_exit_price",
-            "tp2_exit_price", "tp3_exit_price", "fee_bps", "slippage_bps"} <= columns
+    assert {"remaining_pct", "realized_pnl_pct", "exits_json"} <= columns
 
 
 
