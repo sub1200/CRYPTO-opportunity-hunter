@@ -270,6 +270,48 @@ def run_backtest(
                     "ts": ts,
                 }
 
+    # Do not silently discard a position that is still open when history ends.
+    # Mark it to the final close, applying exit costs and estimated swap funding.
+    if position is not None and position["open_parts"]:
+        direction = position["direction"]
+        sign = 1.0 if direction == "LONG" else -1.0
+        final_bar = data.iloc[-1]
+        final_ts = int(final_bar["ts"])
+        final_close = float(final_bar["close"])
+        exit_fill = final_close * (1.0 - sign * slip)
+        realized = position["realized"]
+        for part in position["open_parts"]:
+            part_notional = part["frac"] * cfg.notional
+            realized += part_notional * sign * (exit_fill / position["entry"] - 1.0)
+            realized -= part_notional * fee
+            position["exit_weighted"] += part["frac"] * exit_fill
+            position["exit_weight"] += part["frac"]
+        funding = 0.0
+        if cfg.is_swap:
+            held_hours = max(0.0, (len(data) - 1 - position["entry_bar"]) * bar_hours)
+            funding = cfg.notional * (cfg.funding_bps_per_8h / 10000.0) * (held_hours / 8.0)
+        realized -= cfg.notional * fee + funding
+        equity += realized
+        equity_curve.append(equity)
+        avg_exit = position["exit_weighted"] / max(position["exit_weight"], 1e-9)
+        trades.append({
+            "direction": direction,
+            "signal_bar": int(position["signal_bar"]),
+            "signal_ts": int(position["signal_ts"]),
+            "entry_bar": int(position["fill_bar"]),
+            "entry_ts": int(position["fill_ts"]),
+            "entry_price": round(position["entry"], 8),
+            "exit_price": round(avg_exit, 8),
+            "exit_ts": final_ts,
+            "exit_reason": "end_of_data",
+            "bars_held": int(len(data) - 1 - position["entry_bar"]),
+            "score": position["score"],
+            "state": position["state"],
+            "pnl": round(realized, 4),
+            "return_pct": round(realized / cfg.notional * 100.0, 4),
+            "funding_cost": round(funding, 4),
+        })
+
     metrics = compute_metrics(trades, equity_curve, cfg.notional)
     return {
         "trades": trades,
