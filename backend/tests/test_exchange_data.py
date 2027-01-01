@@ -48,3 +48,41 @@ def test_top_symbols_handles_malformed_quote_volume(monkeypatch):
 
     assert [row["symbol"] for row in rows] == ["GOOD/USDT"]
     assert rows[0]["quote_volume_24h"] == 10.0
+
+def test_bingx_is_first_btc_regime_reference(monkeypatch):
+    import pandas as pd
+
+    manager = ExchangeManager(Settings(exchanges=["bingx"], market_types=["spot", "swap"]))
+    expected = pd.DataFrame({"close": [1.0] * 51})
+    calls = []
+
+    def fake_fetch(exchange, market_type, symbol, timeframe, limit):
+        calls.append((exchange, market_type, symbol))
+        return expected
+
+    monkeypatch.setattr(manager, "fetch_ohlcv", fake_fetch)
+    result = manager.fetch_btc_ohlcv()
+
+    assert result is expected
+    assert calls == [("bingx", "spot", "BTC/USDT")]
+
+
+def test_bingx_btc_swap_is_fallback_when_spot_unavailable(monkeypatch):
+    import pandas as pd
+
+    manager = ExchangeManager(Settings(exchanges=["bingx"], market_types=["spot", "swap"]))
+    expected = pd.DataFrame({"close": [1.0] * 51})
+    calls = []
+
+    def fake_fetch(exchange, market_type, symbol, timeframe, limit):
+        calls.append((exchange, market_type, symbol))
+        return expected if market_type == "swap" else None
+
+    monkeypatch.setattr(manager, "fetch_ohlcv", fake_fetch)
+    result = manager.fetch_btc_ohlcv()
+
+    assert result is expected
+    assert calls == [
+        ("bingx", "spot", "BTC/USDT"),
+        ("bingx", "swap", "BTC/USDT:USDT"),
+    ]

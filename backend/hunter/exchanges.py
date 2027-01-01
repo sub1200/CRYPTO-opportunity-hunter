@@ -292,8 +292,10 @@ class ExchangeManager:
             return None
 
     def fetch_btc_ohlcv(self, timeframe: str = "1h", limit: int = 300) -> Optional[pd.DataFrame]:
-        """BTC/USDT reference series for the market regime module (first working venue wins)."""
+        """Fetch BTC reference candles, preferring BingX before fallback venues."""
         candidates = [
+            ("bingx", "spot", "BTC/USDT"),
+            ("bingx", "swap", "BTC/USDT:USDT"),
             ("binance", "spot", "BTC/USDT"),
             ("bybit", "spot", "BTC/USDT"),
             ("okx", "spot", "BTC/USDT"),
