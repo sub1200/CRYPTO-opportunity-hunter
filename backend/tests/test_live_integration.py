@@ -38,3 +38,27 @@ def test_live_analysis_pipeline_on_real_data():
     assert set(result["timeframes"].keys()) == {"15m", "1h", "4h"}
     assert result["score_breakdown"]["components"]
     assert result["generated_at"]
+
+
+@pytest.mark.parametrize(
+    ("market_type", "symbol"),
+    [
+        ("spot", "BTC/USDT"),
+        ("swap", "BTC/USDT:USDT"),
+    ],
+)
+def test_live_bingx_ohlcv_fetch(market_type, symbol):
+    settings = Settings(
+        db_path=":memory:",
+        exchanges=["bingx"],
+        market_types=[market_type],
+        timeframes=["15m", "1h", "4h"],
+        min_score=60.0,
+        skip_orderbook=True,
+    )
+    manager = ExchangeManager(settings)
+    df = manager.fetch_ohlcv("bingx", market_type, symbol, "1h", limit=200)
+    assert df is not None
+    assert len(df) >= 100
+    assert list(df.columns)[:6] == ["ts", "open", "high", "low", "close", "volume"]
+    assert (df["high"] >= df["low"]).all()
