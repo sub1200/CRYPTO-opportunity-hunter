@@ -155,15 +155,17 @@ class ExchangeManager:
         for symbol, t in tickers.items():
             if symbol not in pairs:
                 continue
+            last_price = _to_float(t.get("last"))
+            if last_price is None or last_price <= 0:
+                continue
             quote_volume = t.get("quoteVolume")
             qv_value = _to_float(quote_volume)
             if qv_value is None:
                 base_volume = _to_float(t.get("baseVolume"))
-                last = _to_float(t.get("last"))
-                if base_volume is None or last is None:
+                if base_volume is None:
                     continue
-                qv_value = base_volume * last
-            if qv_value < 0 or qv_value < min_quote_volume:
+                qv_value = base_volume * last_price
+            if not math.isfinite(qv_value) or qv_value < 0 or qv_value < min_quote_volume:
                 continue
             qv = qv_value
             rows.append(
@@ -171,7 +173,7 @@ class ExchangeManager:
                     "symbol": symbol,
                     "exchange": exchange,
                     "market_type": market_type,
-                    "price": _to_float(t.get("last")),
+                    "price": last_price,
                     "change_24h": _to_float(t.get("percentage")),
                     "quote_volume_24h": qv,
                 }
