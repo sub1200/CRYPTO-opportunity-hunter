@@ -253,7 +253,7 @@ def evaluate_signal(signal: Dict[str, Any], price: float, opposite_structure: bo
     plan = signal["plan"]
     long = signal["direction"] == "LONG"
     events: List[str] = []
-    if status in ("SL", "INVALIDATED", "EXPIRED"):
+    if status in ("SL", "INVALIDATED", "EXPIRED", "TP3"):
         return {"status": status, "events": []}
 
     entry_low, entry_high = float(plan["entry_low"]), float(plan["entry_high"])
