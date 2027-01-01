@@ -160,7 +160,9 @@ class ExchangeManager:
             if qv_value is None:
                 base_volume = _to_float(t.get("baseVolume"))
                 last = _to_float(t.get("last"))
-                qv_value = base_volume * last if base_volume is not None and last is not None else 0.0
+                if base_volume is None or last is None:
+                    continue
+                qv_value = base_volume * last
             if qv_value < 0 or qv_value < min_quote_volume:
                 continue
             qv = qv_value
