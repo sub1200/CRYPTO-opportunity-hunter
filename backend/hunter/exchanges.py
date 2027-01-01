@@ -75,8 +75,6 @@ class ExchangeManager:
                 "timeout": int(self.settings.http_timeout * 1000),
                 "options": {"defaultType": market_type, "adjustForTimeDifference": True},
             }
-            # Honour HTTP(S)_PROXY when present (sandboxes / corporate networks). ccxt's sync
-            # HTTP layer does not read these variables by itself.
             proxy_url = (
                 os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
                 or os.environ.get("ALL_PROXY") or os.environ.get("all_proxy")
@@ -169,17 +167,9 @@ class ExchangeManager:
                 qv_value = base_volume * last_price
             if not math.isfinite(qv_value) or qv_value < 0 or qv_value < min_quote_volume:
                 continue
-            qv = qv_value
-            rows.append(
-                {
-                    "symbol": symbol,
-                    "exchange": exchange,
-                    "market_type": market_type,
-                    "price": last_price,
-                    "change_24h": _to_float(t.get("percentage")),
-                    "quote_volume_24h": qv,
-                }
-            )
+            rows.append({"symbol": symbol, "exchange": exchange, "market_type": market_type,
+                         "price": last_price, "change_24h": _to_float(t.get("percentage")),
+                         "quote_volume_24h": qv_value})
         rows.sort(key=lambda r: r["quote_volume_24h"], reverse=True)
         return rows[:limit]
 
@@ -195,7 +185,7 @@ class ExchangeManager:
             raw = ex.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
         except Exception as exc:
             self.last_errors[key] = f"fetch_ohlcv {symbol} {timeframe}: {exc}"
-            logger.warning("ohlcv failed %s %s %s: %s", key, symbol, timeframe, exc)
+            logger.warning("ohlcv failed %s %s %s: %s", key, exchange, symbol, exc)
             return None
         if not raw:
             return None
@@ -203,25 +193,20 @@ class ExchangeManager:
         numeric_columns = ["ts", "open", "high", "low", "close", "volume"]
         for column in numeric_columns:
             df[column] = pd.to_numeric(df[column], errors="coerce")
-        df = df.replace([float("inf"), float("-inf")], float("nan"))
-        df = df.dropna(subset=numeric_columns)
+        df = df.replace([float("inf"), float("-inf")], float("nan")).dropna(subset=numeric_columns)
         if df.empty:
             return None
         df = df.astype({"ts": "int64", "open": "float64", "high": "float64",
                         "low": "float64", "close": "float64", "volume": "float64"})
-        valid = (
-            (df["ts"] > 0)
-            & (df[["open", "high", "low", "close"]] > 0).all(axis=1)
-            & (df["volume"] >= 0)
-            & (df["high"] >= df[["open", "low", "close"]].max(axis=1))
-            & (df["low"] <= df[["open", "high", "close"]].min(axis=1))
-        )
+        valid = ((df["ts"] > 0) & (df[["open", "high", "low", "close"]] > 0).all(axis=1)
+                 & (df["volume"] >= 0)
+                 & (df["high"] >= df[["open", "low", "close"]].max(axis=1))
+                 & (df["low"] <= df[["open", "high", "close"]].min(axis=1)))
         df = df.loc[valid].sort_values("ts").drop_duplicates(subset=["ts"], keep="last").reset_index(drop=True)
         if df.empty:
             return None
         tf_ms = TIMEFRAME_MS.get(timeframe, 60_000)
-        now_ms = int(time.time() * 1000)
-        if drop_unclosed and int(df["ts"].iloc[-1]) + tf_ms > now_ms:
+        if drop_unclosed and int(df["ts"].iloc[-1]) + tf_ms > int(time.time() * 1000):
             df = df.iloc[:-1]
         if df.empty:
             return None
@@ -292,8 +277,10 @@ class ExchangeManager:
             return None
 
     def fetch_btc_ohlcv(self, timeframe: str = "1h", limit: int = 300) -> Optional[pd.DataFrame]:
-        """BTC/USDT reference series for the market regime module (first working venue wins)."""
+        """Fetch BTC reference candles, preferring the configured BingX venue."""
         candidates = [
+            ("bingx", "spot", "BTC/USDT"),
+            ("bingx", "swap", "BTC/USDT:USDT"),
             ("binance", "spot", "BTC/USDT"),
             ("bybit", "spot", "BTC/USDT"),
             ("okx", "spot", "BTC/USDT"),
