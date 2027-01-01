@@ -140,8 +140,10 @@ class _MarketTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final lang = context.select<AppState, String>((s) => s.prefs.language);
+    final state = context.watch<AppState>();
+    final lang = state.prefs.language;
     final m = market;
+    final livePrice = state.livePriceFor(m.exchange, m.marketType, m.symbol);
     return InkWell(
       onTap: () => Navigator.push(
         context,
@@ -173,8 +175,10 @@ class _MarketTile extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Text(fmtPrice(m.price),
+                Text(fmtPrice(livePrice ?? m.price),
                     style: const TextStyle(fontWeight: FontWeight.w600)),
+                if (livePrice != null)
+                  const Pill('LIVE', color: AppColors.bull, filled: true),
                 Text(
                   fmtSignedPct(m.change24h),
                   style: TextStyle(
