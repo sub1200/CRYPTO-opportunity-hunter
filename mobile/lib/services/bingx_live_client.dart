@@ -70,12 +70,14 @@ class BingXLiveClient {
         await channel.sink.close();
         return;
       }
-      _retryDelay = const Duration(seconds: 1);
       _events.add({'_status': 'connected'});
       _subscription = channel.stream.listen(
         (frame) {
           final event = parseFrame(frame);
-          if (event != null) _events.add(event);
+          if (event != null) {
+            _retryDelay = const Duration(seconds: 1);
+            _events.add(event);
+          }
         },
         onError: (_) => _scheduleReconnect(),
         onDone: _scheduleReconnect,
@@ -91,9 +93,9 @@ class BingXLiveClient {
   void _scheduleReconnect() {
     if (_disposed || _retryTimer != null || _uri == null) return;
     _events.add({'_status': 'reconnecting'});
-    _subscription?.cancel();
+    unawaited(_subscription?.cancel() ?? Future<void>.value());
     _subscription = null;
-    _channel?.sink.close();
+    unawaited(_channel?.sink.close() ?? Future<void>.value());
     _channel = null;
     final seconds = _retryDelay.inSeconds;
     _retryTimer = Timer(_retryDelay, () {
