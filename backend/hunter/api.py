@@ -2,17 +2,21 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
+import secrets
 import time
 from collections import deque
 from typing import Any, Dict, Optional
 
-from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__, db
+from .bingx_vst import ALLOWED_SYMBOLS, MAX_DEMO_NOTIONAL_USDT, VST_CONFIRM_CLAIM, VST_CONFIRM_ORDER, BingXVSTClient, BingXVSTError
 from .stream_hub import BingXStreamHub
 from .config import Settings, get_settings
 from .engine import analyze_symbol
@@ -22,7 +26,19 @@ from .paper import paper_stats
 
 logger = logging.getLogger(__name__)
 
-DISCLAIMER = "Analysis only. Not financial advice. No automatic trading. No trading API keys."
+DISCLAIMER = "Analysis only. VST demo trading is isolated from live trading. No live orders."
+
+
+class VSTClaimRequest(BaseModel):
+    amount: int = Field(ge=1000, le=100000)
+    confirmation: str = Field(max_length=64)
+
+
+class VSTOrderRequest(BaseModel):
+    symbol: str = Field(pattern=r"^(BTC|ETH)-USDT$")
+    side: str = Field(pattern=r"^(BUY|SELL)$")
+    quantity: float = Field(gt=0, le=10)
+    confirmation: str = Field(max_length=64)
 
 
 def _normalise_symbol(symbol: str, quote: str) -> str:
@@ -73,6 +89,21 @@ def create_app(
         if shared["manager"] is None:
             shared["manager"] = ExchangeManager(settings)
         return shared["manager"]
+
+
+    def get_vst_client(access_token: Optional[str]) -> BingXVSTClient:
+        expected = os.getenv("HUNTER_VST_ACCESS_TOKEN", "").strip()
+        if not expected:
+            raise HTTPException(status_code=503, detail={
+                "error": "vst_access_not_configured",
+                "detail": "Configure HUNTER_VST_ACCESS_TOKEN on the backend before enabling demo endpoints",
+            })
+        if not access_token or not secrets.compare_digest(access_token, expected):
+            raise HTTPException(status_code=401, detail={"error": "vst_unauthorized", "detail": "Invalid VST access token"})
+        try:
+            return BingXVSTClient.from_env()
+        except BingXVSTError as exc:
+            raise HTTPException(status_code=503, detail={"error": "vst_unavailable", "detail": str(exc)}) from exc
 
     @app.middleware("http")
     async def rate_limit(request: Request, call_next):
@@ -153,6 +184,74 @@ def create_app(
                 pass
         finally:
             await hub.unsubscribe(subscription, queue)
+
+    # Isolated BingX USDT-M VST demo trading endpoints
+    @app.get("/api/v1/vst/status")
+    def vst_status():
+        enabled = os.getenv("HUNTER_BINGX_VST_ENABLED", "").lower() in {"1", "true", "yes"}
+        configured = bool(os.getenv("BINGX_VST_API_KEY") and os.getenv("BINGX_VST_SECRET_KEY"))
+        return {
+            "enabled": enabled and configured,
+            "environment": "BingX USDT-M VST demo only",
+            "live_trading": False,
+            "allowed_symbols": sorted(ALLOWED_SYMBOLS),
+            "max_order_notional_usdt": MAX_DEMO_NOTIONAL_USDT,
+            "requires_backend_access_token": True,
+            "disclaimer": "Virtual funds only. Demo fills do not predict live execution or profitability.",
+        }
+
+    @app.get("/api/v1/vst/balance")
+    def vst_balance(x_hunter_vst_token: Optional[str] = Header(None, alias="X-Hunter-VST-Token")):
+        client = get_vst_client(x_hunter_vst_token)
+        try:
+            return {"environment": "VST_DEMO", "balance": client.account_balance()}
+        except BingXVSTError as exc:
+            raise HTTPException(status_code=502, detail={"error": "vst_upstream_error", "detail": str(exc)}) from exc
+        finally:
+            client.close()
+
+    @app.get("/api/v1/vst/positions")
+    def vst_positions(x_hunter_vst_token: Optional[str] = Header(None, alias="X-Hunter-VST-Token")):
+        client = get_vst_client(x_hunter_vst_token)
+        try:
+            return {"environment": "VST_DEMO", "positions": client.positions()}
+        except BingXVSTError as exc:
+            raise HTTPException(status_code=502, detail={"error": "vst_upstream_error", "detail": str(exc)}) from exc
+        finally:
+            client.close()
+
+    @app.post("/api/v1/vst/claim")
+    def vst_claim(payload: VSTClaimRequest, x_hunter_vst_token: Optional[str] = Header(None, alias="X-Hunter-VST-Token")):
+        if payload.confirmation != VST_CONFIRM_CLAIM:
+            raise HTTPException(status_code=400, detail={"error": "confirmation_required", "detail": VST_CONFIRM_CLAIM})
+        client = get_vst_client(x_hunter_vst_token)
+        try:
+            return {"environment": "VST_DEMO", "result": client.claim_vst(payload.amount, payload.confirmation)}
+        except (BingXVSTError, ValueError) as exc:
+            raise HTTPException(status_code=502, detail={"error": "vst_claim_failed", "detail": str(exc)}) from exc
+        finally:
+            client.close()
+
+    @app.post("/api/v1/vst/orders")
+    def vst_place_order(payload: VSTOrderRequest, x_hunter_vst_token: Optional[str] = Header(None, alias="X-Hunter-VST-Token")):
+        if payload.confirmation != VST_CONFIRM_ORDER:
+            raise HTTPException(status_code=400, detail={"error": "confirmation_required", "detail": VST_CONFIRM_ORDER})
+        client = get_vst_client(x_hunter_vst_token)
+        try:
+            result = client.place_demo_market_order(
+                symbol=payload.symbol, side=payload.side, quantity=payload.quantity,
+                confirmation=payload.confirmation,
+            )
+            return {
+                "environment": "VST_DEMO",
+                "accepted": True,
+                "result": result,
+                "note": "Accepted by BingX demo API; query order status and positions to verify fills.",
+            }
+        except (BingXVSTError, ValueError) as exc:
+            raise HTTPException(status_code=502, detail={"error": "vst_order_failed", "detail": str(exc)}) from exc
+        finally:
+            client.close()
 
     # ------------------------------------------------------------------ routes
     @app.get("/")
