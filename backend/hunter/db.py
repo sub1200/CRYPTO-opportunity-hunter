@@ -36,10 +36,28 @@ def init_db(conn: Optional[sqlite3.Connection] = None) -> sqlite3.Connection:
     conn = conn or connect()
     sql = SCHEMA_PATH.read_text(encoding="utf-8")
     conn.executescript(sql)
+    _ensure_paper_trade_columns(conn)
     conn.commit()
     if owned:
         return conn
     return conn
+
+
+def _ensure_paper_trade_columns(conn: sqlite3.Connection) -> None:
+    """Add paper-trade accounting fields to databases created by older releases."""
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(paper_trades)")}
+    additions = {
+        "remaining_fraction": "REAL NOT NULL DEFAULT 1.0",
+        "realized_pnl_pct": "REAL NOT NULL DEFAULT 0.0",
+        "tp1_exit_price": "REAL",
+        "tp2_exit_price": "REAL",
+        "tp3_exit_price": "REAL",
+        "fee_bps": "REAL NOT NULL DEFAULT 5.0",
+        "slippage_bps": "REAL NOT NULL DEFAULT 3.0",
+    }
+    for name, declaration in additions.items():
+        if name not in existing:
+            conn.execute(f"ALTER TABLE paper_trades ADD COLUMN {name} {declaration}")
 
 
 # --------------------------------------------------------------------------- scans
@@ -374,14 +392,16 @@ def get_paper_trades(conn: sqlite3.Connection, status: Optional[Iterable[str]] =
         marks = ",".join("?" for _ in statuses)
         rows = conn.execute(f"SELECT * FROM paper_trades WHERE status IN ({marks})", statuses).fetchall()
     else:
-        rows = conn.execute("SELECT * FROM paper_trades ORDER BY opened_at DESC LIMIT 200").fetchall()
+        rows = conn.execute("SELECT * FROM paper_trades ORDER BY opened_at DESC").fetchall()
     return [dict(r) for r in rows]
 
 
 def upsert_paper_trade(conn: sqlite3.Connection, trade: Dict[str, Any]) -> None:
     cols = ["id", "signal_id", "symbol", "exchange", "direction", "entry_low", "entry_high",
             "entry_price", "stop_loss", "tp1", "tp2", "tp3", "opened_at", "closed_at",
-            "status", "exit_price", "pnl_pct", "notes"]
+            "status", "exit_price", "pnl_pct", "notes", "remaining_fraction",
+            "realized_pnl_pct", "tp1_exit_price", "tp2_exit_price", "tp3_exit_price",
+            "fee_bps", "slippage_bps"]
     values = [trade.get(c) for c in cols]
     marks = ",".join("?" for _ in cols)
     updates = ",".join(f"{c}=excluded.{c}" for c in cols if c != "id")
