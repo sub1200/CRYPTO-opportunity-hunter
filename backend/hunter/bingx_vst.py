@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import math
 import os
 import re
 import time
 from typing import Any, Mapping
-from urllib.parse import urlencode
+from decimal import Decimal, InvalidOperation
 
 import httpx
 
@@ -135,20 +136,26 @@ class BingXVSTClient:
             {"adjustType": "0", "amount": amount},
         )
 
-    def _mark_price(self, symbol: str) -> float:
+    def _mark_price(self, symbol: str) -> Decimal:
         # The public quote endpoint is read-only and uses the VST host.
-        response = self._client.get(
-            "/openApi/swap/v2/quote/premiumIndex",
-            params={"symbol": symbol},
-            headers={"X-SOURCE-KEY": "BX-AI-SKILL"},
-        )
-        response.raise_for_status()
-        body = response.json()
+        try:
+            response = self._client.get(
+                "/openApi/swap/v2/quote/premiumIndex",
+                params={"symbol": symbol},
+                headers={"X-SOURCE-KEY": "BX-AI-SKILL"},
+            )
+            response.raise_for_status()
+            body = response.json()
+        except (httpx.TimeoutException, httpx.NetworkError, httpx.HTTPStatusError, ValueError) as exc:
+            raise BingXVSTError("Unable to verify current VST contract price") from exc
         if not isinstance(body, dict) or body.get("code") != 0:
             raise BingXVSTError("Unable to verify current VST contract price")
         data = body.get("data") or {}
-        price = float(data.get("markPrice") or 0)
-        if price <= 0:
+        try:
+            price = Decimal(str(data.get("markPrice") or "0"))
+        except InvalidOperation as exc:
+            raise BingXVSTError("BingX returned an invalid mark price") from exc
+        if not price.is_finite() or price <= 0:
             raise BingXVSTError("BingX returned an invalid mark price")
         return price
 
@@ -166,11 +173,11 @@ class BingXVSTClient:
             raise ValueError("Only BTC-USDT and ETH-USDT are enabled for the initial VST pilot")
         if side not in {"BUY", "SELL"}:
             raise ValueError("side must be BUY or SELL")
-        if not isinstance(quantity, (int, float)) or quantity <= 0:
-            raise ValueError("quantity must be positive")
+        if isinstance(quantity, bool) or not isinstance(quantity, (int, float)) or not math.isfinite(float(quantity)) or quantity <= 0:
+            raise ValueError("quantity must be a finite positive number")
         mark_price = self._mark_price(symbol)
-        notional = float(quantity) * mark_price
-        if notional > MAX_DEMO_NOTIONAL_USDT:
+        notional = Decimal(str(quantity)) * mark_price
+        if notional > Decimal(str(MAX_DEMO_NOTIONAL_USDT)):
             raise ValueError(
                 f"Demo order exceeds the fixed {MAX_DEMO_NOTIONAL_USDT:.0f} USDT notional limit"
             )
