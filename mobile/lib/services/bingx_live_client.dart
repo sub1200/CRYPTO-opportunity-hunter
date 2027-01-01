@@ -56,7 +56,7 @@ class BingXLiveClient {
     _uri = uri;
     _retryTimer?.cancel();
     _retryTimer = null;
-    _open();
+    unawaited(_open());
   }
 
   Future<void> _open() async {
@@ -98,7 +98,7 @@ class BingXLiveClient {
     final seconds = _retryDelay.inSeconds;
     _retryTimer = Timer(_retryDelay, () {
       _retryTimer = null;
-      _open();
+      unawaited(_open());
     });
     _retryDelay = Duration(seconds: seconds * 2 > 30 ? 30 : seconds * 2);
   }
