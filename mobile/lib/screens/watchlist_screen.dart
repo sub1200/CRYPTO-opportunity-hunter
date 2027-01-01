@@ -82,7 +82,8 @@ class _WatchTile extends StatelessWidget {
 
     final score = signal?.score ?? opp?.score;
     final direction = signal?.direction ?? opp?.direction;
-    final price = signal?.price ?? opp?.price ?? market?.price;
+    final livePrice = state.livePriceFor(exchange, marketType, symbol);
+    final price = livePrice ?? signal?.price ?? opp?.price ?? market?.price;
 
     return InkWell(
       onTap: () {
@@ -133,7 +134,8 @@ class _WatchTile extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     '$exchange · $marketType · ${fmtPrice(price)}'
-                    '${market != null ? ' · ${fmtSignedPct(market.change24h)}' : ''}',
+                    '${market != null ? ' · ${fmtSignedPct(market.change24h)}' : ''}'
+                    '${livePrice != null ? ' · LIVE' : ''}',
                     style: const TextStyle(fontSize: 11.5, color: AppColors.muted),
                   ),
                 ],
