@@ -1,5 +1,3 @@
-import pandas as pd
-
 from hunter.config import Settings
 from hunter.exchanges import ExchangeManager, _to_float
 
@@ -51,8 +49,9 @@ def test_top_symbols_handles_malformed_quote_volume(monkeypatch):
     assert [row["symbol"] for row in rows] == ["GOOD/USDT"]
     assert rows[0]["quote_volume_24h"] == 10.0
 
-
 def test_bingx_is_first_btc_regime_reference(monkeypatch):
+    import pandas as pd
+
     manager = ExchangeManager(Settings(exchanges=["bingx"], market_types=["spot", "swap"]))
     expected = pd.DataFrame({"close": [1.0] * 51})
     calls = []
@@ -69,6 +68,8 @@ def test_bingx_is_first_btc_regime_reference(monkeypatch):
 
 
 def test_bingx_btc_swap_is_fallback_when_spot_unavailable(monkeypatch):
+    import pandas as pd
+
     manager = ExchangeManager(Settings(exchanges=["bingx"], market_types=["spot", "swap"]))
     expected = pd.DataFrame({"close": [1.0] * 51})
     calls = []
