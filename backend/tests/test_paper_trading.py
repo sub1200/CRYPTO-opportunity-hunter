@@ -1,6 +1,7 @@
 """Regression tests for paper-trade lifecycle and statistics."""
 from hunter.db import connect, init_db, upsert_paper_trade
 from hunter.paper import open_from_signal, paper_stats, update_open_trades
+import pytest
 
 
 def _conn():
@@ -67,3 +68,88 @@ def test_paper_stats_include_profit_factor_expectancy_and_drawdown():
     assert stats["profit_factor"] == 3.0
     assert stats["expectancy_pct"] == 3.333
     assert stats["max_drawdown_pct"] > 0
+
+
+
+def _open_long_trade(conn, signal_id="partial-long"):
+    open_from_signal(conn, _signal(signal_id=signal_id))
+    update_open_trades(conn, {"BTC/USDT": 100.0})
+
+
+def test_targets_realize_one_third_at_each_level_and_apply_costs():
+    conn = _conn()
+    _open_long_trade(conn)
+    first = update_open_trades(conn, {"BTC/USDT": 106.0})
+    row = conn.execute("SELECT * FROM paper_trades").fetchone()
+    assert first[0]["event"] == "tp1"
+    assert row["status"] == "TP1"
+    assert row["remaining_fraction"] == pytest.approx(2 / 3)
+    assert row["tp1_exit_price"] == 105.0
+    assert row["pnl_pct"] is None
+    assert row["realized_pnl_pct"] == pytest.approx((1 / 3) * (5.0 - 0.16), abs=1e-4)
+
+    update_open_trades(conn, {"BTC/USDT": 111.0})
+    row = conn.execute("SELECT * FROM paper_trades").fetchone()
+    assert row["status"] == "TP2"
+    assert row["remaining_fraction"] == pytest.approx(1 / 3)
+
+    final = update_open_trades(conn, {"BTC/USDT": 116.0})
+    row = conn.execute("SELECT * FROM paper_trades").fetchone()
+    assert final[0]["event"] == "tp3"
+    assert row["status"] == "TP3"
+    assert row["remaining_fraction"] == 0.0
+    assert row["pnl_pct"] == pytest.approx((5.0 - 0.16 + 10.0 - 0.16 + 15.0 - 0.16) / 3, abs=1e-3)
+
+
+def test_price_jump_processes_all_targets_in_order():
+    conn = _conn()
+    _open_long_trade(conn, "jump-long")
+    events = update_open_trades(conn, {"BTC/USDT": 120.0})
+    assert [event["event"] for event in events] == ["tp1", "tp2", "tp3"]
+    row = conn.execute("SELECT status, pnl_pct FROM paper_trades").fetchone()
+    assert row["status"] == "TP3"
+    assert row["pnl_pct"] is not None
+
+
+def test_stop_after_tp1_closes_only_remaining_fraction():
+    conn = _conn()
+    _open_long_trade(conn, "partial-stop")
+    update_open_trades(conn, {"BTC/USDT": 106.0})
+    update_open_trades(conn, {"BTC/USDT": 94.0})
+    row = conn.execute("SELECT * FROM paper_trades").fetchone()
+    assert row["status"] == "SL"
+    assert row["remaining_fraction"] == 0.0
+    # One third was banked at TP1; only two thirds are closed at the adverse stop fill.
+    expected = (1 / 3) * (5.0 - 0.16) + (2 / 3) * (-6.0 - 0.16)
+    assert row["pnl_pct"] == pytest.approx(expected, abs=1e-3)
+
+
+def test_paper_stats_include_more_than_200_historical_trades():
+    conn = _conn()
+    for i in range(205):
+        upsert_paper_trade(conn, {
+            "id": f"history-{i}", "signal_id": f"history-{i}", "symbol": "BTC/USDT",
+            "exchange": "bingx", "direction": "LONG", "status": "TP3",
+            "opened_at": f"2027-01-{(i % 28) + 1:02d}T00:00:00Z",
+            "closed_at": f"2027-01-{(i % 28) + 1:02d}T01:00:00Z", "pnl_pct": 1.0,
+        })
+    stats = paper_stats(conn)
+    assert stats["total_trades"] == 205
+    assert stats["closed_trades"] == 205
+
+
+def test_init_db_migrates_existing_paper_trade_table():
+    import sqlite3
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute("""CREATE TABLE paper_trades (
+        id TEXT PRIMARY KEY, signal_id TEXT NOT NULL, symbol TEXT NOT NULL,
+        exchange TEXT NOT NULL, direction TEXT NOT NULL, entry_low REAL, entry_high REAL,
+        entry_price REAL, stop_loss REAL, tp1 REAL, tp2 REAL, tp3 REAL, opened_at TEXT,
+        closed_at TEXT, status TEXT NOT NULL DEFAULT 'PENDING', exit_price REAL,
+        pnl_pct REAL, notes TEXT
+    )""")
+    init_db(conn)
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(paper_trades)")}
+    assert {"remaining_fraction", "realized_pnl_pct", "tp1_exit_price",
+            "tp2_exit_price", "tp3_exit_price", "fee_bps", "slippage_bps"} <= columns
