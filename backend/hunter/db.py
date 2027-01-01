@@ -36,10 +36,24 @@ def init_db(conn: Optional[sqlite3.Connection] = None) -> sqlite3.Connection:
     conn = conn or connect()
     sql = SCHEMA_PATH.read_text(encoding="utf-8")
     conn.executescript(sql)
+    _ensure_paper_trade_columns(conn)
     conn.commit()
     if owned:
         return conn
     return conn
+
+
+def _ensure_paper_trade_columns(conn: sqlite3.Connection) -> None:
+    """Add tranche accounting fields to databases created by older releases."""
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(paper_trades)")}
+    additions = {
+        "remaining_pct": "REAL NOT NULL DEFAULT 100",
+        "realized_pnl_pct": "REAL NOT NULL DEFAULT 0",
+        "exits_json": "TEXT NOT NULL DEFAULT '[]'",
+    }
+    for name, declaration in additions.items():
+        if name not in existing:
+            conn.execute(f"ALTER TABLE paper_trades ADD COLUMN {name} {declaration}")
 
 
 # --------------------------------------------------------------------------- scans
@@ -368,23 +382,36 @@ def record_notification(conn: sqlite3.Connection, dedup_key: str, event: str,
 
 
 # --------------------------------------------------------------------------- paper trades
-def get_paper_trades(conn: sqlite3.Connection, status: Optional[Iterable[str]] = None) -> List[Dict[str, Any]]:
+def get_paper_trades(
+    conn: sqlite3.Connection,
+    status: Optional[Iterable[str]] = None,
+    limit: Optional[int] = None,
+) -> List[Dict[str, Any]]:
     if status:
         statuses = list(status)
         marks = ",".join("?" for _ in statuses)
-        rows = conn.execute(f"SELECT * FROM paper_trades WHERE status IN ({marks})", statuses).fetchall()
+        query = f"SELECT * FROM paper_trades WHERE status IN ({marks}) ORDER BY opened_at DESC"
+        params: tuple[Any, ...] = tuple(statuses)
     else:
-        rows = conn.execute("SELECT * FROM paper_trades ORDER BY opened_at DESC LIMIT 200").fetchall()
+        query = "SELECT * FROM paper_trades ORDER BY opened_at DESC"
+        params = ()
+    if limit is not None:
+        query += " LIMIT ?"
+        params += (max(1, min(int(limit), 10000)),)
+    rows = conn.execute(query, params).fetchall()
     return [dict(r) for r in rows]
 
 
 def upsert_paper_trade(conn: sqlite3.Connection, trade: Dict[str, Any]) -> None:
-    cols = ["id", "signal_id", "symbol", "exchange", "direction", "entry_low", "entry_high",
-            "entry_price", "stop_loss", "tp1", "tp2", "tp3", "opened_at", "closed_at",
-            "status", "exit_price", "pnl_pct", "notes"]
-    values = [trade.get(c) for c in cols]
+    cols = [
+        "id", "signal_id", "symbol", "exchange", "direction", "entry_low", "entry_high",
+        "entry_price", "stop_loss", "tp1", "tp2", "tp3", "opened_at", "closed_at",
+        "status", "exit_price", "pnl_pct", "notes", "remaining_pct", "realized_pnl_pct", "exits_json",
+    ]
+    defaults = {"remaining_pct": 100.0, "realized_pnl_pct": 0.0, "exits_json": "[]"}
+    values = [trade.get(name) if trade.get(name) is not None else defaults.get(name) for name in cols]
     marks = ",".join("?" for _ in cols)
-    updates = ",".join(f"{c}=excluded.{c}" for c in cols if c != "id")
+    updates = ",".join(f"{name}=excluded.{name}" for name in cols if name != "id")
     conn.execute(
         f"INSERT INTO paper_trades ({','.join(cols)}) VALUES ({marks}) "
         f"ON CONFLICT(id) DO UPDATE SET {updates}",

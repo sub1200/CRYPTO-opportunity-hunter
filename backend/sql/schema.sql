@@ -98,7 +98,10 @@ CREATE TABLE IF NOT EXISTS paper_trades (
     status      TEXT NOT NULL DEFAULT 'PENDING',      -- PENDING | OPEN | TP1 | TP2 | TP3 | SL | INVALIDATED | EXPIRED
     exit_price  REAL,
     pnl_pct     REAL,
-    notes       TEXT
+    notes       TEXT,
+    remaining_pct REAL NOT NULL DEFAULT 100,
+    realized_pnl_pct REAL NOT NULL DEFAULT 0,
+    exits_json TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS idx_paper_status ON paper_trades(status);
 
