@@ -121,6 +121,7 @@ class Settings:
     market_types: List[str] = field(default_factory=lambda: ["spot", "swap"])
     # --- scanner ---
     max_symbols: int = 40
+    analysis_workers: int = 4
     min_quote_volume: float = 5_000_000
     min_score: float = 65.0
     signal_ttl_hours: float = 48.0
@@ -170,6 +171,7 @@ def build_settings(env: Dict[str, str] | None = None) -> Settings:
         quote=env.get("HUNTER_QUOTE", "USDT"),
         market_types=_as_list(env.get("HUNTER_MARKET_TYPES"), ["spot", "swap"]),
         max_symbols=int(env.get("HUNTER_MAX_SYMBOLS", "40")),
+        analysis_workers=max(1, min(16, int(env.get("HUNTER_ANALYSIS_WORKERS", "4")))),
         min_quote_volume=float(env.get("HUNTER_MIN_QUOTE_VOLUME", "5000000")),
         min_score=float(env.get("HUNTER_MIN_SCORE", "65")),
         signal_ttl_hours=float(env.get("HUNTER_SIGNAL_TTL_HOURS", "48")),
