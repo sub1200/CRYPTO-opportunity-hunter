@@ -112,6 +112,14 @@ class Repository {
     );
   }
 
+  /// Returns the time of the underlying market scan, never the API request time.
+  /// A successful HTTP refresh does not mean the market data itself is fresh.
+  static DateTime? apiDataTimestamp(Map<String, dynamic> health) {
+    final lastScan = health['last_scan'];
+    if (lastScan is! Map) return null;
+    return DateTime.tryParse((lastScan['finished_at'] ?? '').toString());
+  }
+
   Future<DataBundle> _fetchFromApi() async {
     final results = await Future.wait<Map<String, dynamic>>([
       _getJson('$_api/api/v1/opportunities?limit=80'),
@@ -136,7 +144,7 @@ class Repository {
     };
 
     return DataBundle(
-      generatedAt: DateTime.now(),
+      generatedAt: apiDataTimestamp(health),
       scan: lastScan,
       condition: MarketCondition.fromJson(asMap(results[5]['regime'])),
       opportunities: (results[0]['items'] as List? ?? [])
