@@ -66,3 +66,27 @@ def test_slow_subscriber_queue_discards_oldest_update(monkeypatch):
         await asyncio.sleep(0)
 
     asyncio.run(scenario())
+
+
+def test_upstream_end_notifies_subscribers(monkeypatch):
+    class EndedStream:
+        def __init__(self, market_type, channels):
+            pass
+
+        async def messages(self):
+            yield {"sequence": 1}
+
+    monkeypatch.setattr(stream_hub, "BingXMarketStream", EndedStream)
+
+    async def scenario():
+        hub = stream_hub.BingXStreamHub()
+        key, queue = await hub.subscribe("spot", ["BTC-USDT@ticker"])
+        first = await asyncio.wait_for(queue.get(), timeout=1)
+        closed = await asyncio.wait_for(queue.get(), timeout=1)
+        assert first == {"sequence": 1}
+        assert closed is None
+        await hub.unsubscribe(key, queue)
+        await asyncio.sleep(0)
+        assert hub.active_groups == 0
+
+    asyncio.run(scenario())
