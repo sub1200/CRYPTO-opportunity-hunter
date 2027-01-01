@@ -115,6 +115,15 @@ class BingXVSTClient:
     def positions(self) -> Any:
         return self._request("GET", "/openApi/swap/v2/user/positions")
 
+    def order_status(self, symbol: str, order_id: str) -> Any:
+        if symbol not in ALLOWED_SYMBOLS or not order_id.isdigit() or len(order_id) > 24:
+            raise ValueError("Invalid VST order lookup")
+        return self._request(
+            "GET",
+            "/openApi/swap/v2/trade/order",
+            {"symbol": symbol, "orderId": order_id},
+        )
+
     def claim_vst(self, amount: int, confirmation: str) -> Any:
         if confirmation != VST_CONFIRM_CLAIM:
             raise ValueError("Explicit VST funds confirmation is required")
