@@ -4,6 +4,10 @@ name: Market Scan
 # Always scan the current main branch, not the possibly stale commit captured when
 # a scheduled event was queued. GitHub can delay scheduled jobs for hours.
 on:
+  # Run once after a main-branch code update so exchange/config changes are
+  # validated immediately; artifact commits use [skip ci] to avoid scan loops.
+  push:
+    branches: [main]
   schedule:
     - cron: "*/10 * * * *"
   workflow_dispatch:
