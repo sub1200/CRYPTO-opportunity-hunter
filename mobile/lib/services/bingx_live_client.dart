@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' as math;
 
 import 'package:web_socket_channel/web_socket_channel.dart';
 
@@ -101,7 +100,7 @@ class BingXLiveClient {
       _retryTimer = null;
       _open();
     });
-    _retryDelay = Duration(seconds: math.min(seconds * 2, 30));
+    _retryDelay = Duration(seconds: seconds * 2 > 30 ? 30 : seconds * 2);
   }
 
   Future<void> dispose() async {
