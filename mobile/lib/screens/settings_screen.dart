@@ -117,6 +117,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
         SectionCard(
+          title: lang == 'ar' ? 'بيانات السوق المباشرة' : 'Live market data',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(lang == 'ar' ? 'تفعيل بث BingX المباشر' : 'Enable BingX live stream'),
+                subtitle: Text(
+                  state.liveError != null
+                      ? (lang == 'ar' ? 'خطأ اتصال: ${state.liveError}' : 'Connection error: ${state.liveError}')
+                      : state.liveConnected
+                          ? (lang == 'ar' ? 'متصل · ${state.liveUpdateCount} تحديث' : 'Connected · ${state.liveUpdateCount} updates')
+                          : state.prefs.liveMarketEnabled
+                              ? (lang == 'ar' ? 'جارٍ الاتصال أو إعادة المحاولة' : 'Connecting or reconnecting')
+                              : (lang == 'ar' ? 'متوقف' : 'Off'),
+                ),
+                value: state.prefs.liveMarketEnabled,
+                onChanged: (value) => state.setLiveMarketEnabled(value),
+              ),
+              Text(
+                lang == 'ar'
+                    ? 'يتطلب خادماً يعمل ويتيح WebSocket على عنوان API أعلاه. ملفات GitHub وحدها لا توفر بثاً مباشراً.'
+                    : 'Requires a running API server with WebSocket enabled at the API URL above. GitHub artifacts alone do not provide live streaming.',
+                style: const TextStyle(fontSize: 11.5, color: AppColors.muted, height: 1.4),
+              ),
+            ],
+          ),
+        ),
+        SectionCard(
           title: L.t(lang, 'refreshInterval'),
           child: Row(
             children: [
