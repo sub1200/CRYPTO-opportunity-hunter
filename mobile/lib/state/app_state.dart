@@ -23,6 +23,7 @@ class AppState extends ChangeNotifier {
   Map<String, String> _lastStatuses = {};
   Timer? _timer;
   bool _seeded = false;
+  bool _manualRefreshQueued = false;
 
   Future<void> init() async {
     _loadNotifications();
@@ -40,7 +41,12 @@ class AppState extends ChangeNotifier {
   void restartTimer() => _startTimer();
 
   Future<void> refresh({bool silent = false}) async {
-    if (loading) return;
+    if (loading) {
+      // Do not silently drop a user-requested refresh if an automatic refresh
+      // is already running. Queue one follow-up fetch instead.
+      if (!silent) _manualRefreshQueued = true;
+      return;
+    }
     loading = true;
     if (!silent) error = null;
     notifyListeners();
@@ -48,13 +54,18 @@ class AppState extends ChangeNotifier {
       final data = await repo.fetchLatest();
       _detectSignalChanges(data);
       bundle = data;
-      lastUpdated = DateTime.now();
+      // This is the data generation/scan time, not the time the phone fetched it.
+      lastUpdated = data.generatedAt;
       error = null;
     } catch (e) {
       if (bundle == null) error = e.toString();
     } finally {
       loading = false;
       notifyListeners();
+      if (_manualRefreshQueued) {
+        _manualRefreshQueued = false;
+        scheduleMicrotask(() => refresh());
+      }
     }
   }
 
