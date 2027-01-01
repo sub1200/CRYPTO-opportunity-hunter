@@ -71,6 +71,8 @@ def test_root_and_openapi():
     spec = client.get("/openapi.json").json()
     assert "/api/v1/signals" in spec["paths"]
     assert "/api/v1/analysis/{symbol}" in spec["paths"]
+    assert "/api/v1/vst/orders" in spec["paths"]
+    assert "/api/v1/vst/orders/{order_id}" in spec["paths"]
 
 
 def test_signals_list_and_detail():
@@ -222,3 +224,15 @@ def test_vst_order_requires_exact_confirmation_before_auth(monkeypatch):
     )
     assert response.status_code == 400
     assert response.json()["error"] == "confirmation_required"
+
+
+
+def test_vst_order_status_route_rejects_bad_order_id_before_upstream(monkeypatch):
+    client, _ = _make_client()
+    monkeypatch.setenv("HUNTER_VST_ACCESS_TOKEN", "test-access-token")
+    response = client.get(
+        "/api/v1/vst/orders/not-a-number?symbol=BTC-USDT",
+        headers={"X-Hunter-VST-Token": "test-access-token"},
+    )
+    assert response.status_code == 422
+    assert response.json()["error"] == "invalid_order_id"
