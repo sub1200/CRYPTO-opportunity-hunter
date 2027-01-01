@@ -17,6 +17,7 @@ REPO_ROOT = BACKEND_DIR.parent
 
 ALL_TIMEFRAMES = ["5m", "15m", "30m", "1h", "2h", "4h"]
 SUPPORTED_EXCHANGES = [
+    "bingx",
     "binance",
     "bybit",
     "okx",
@@ -115,7 +116,7 @@ class Settings:
     db_path: str = ""
     artifact_dir: str = ""
     # --- exchanges ---
-    exchanges: List[str] = field(default_factory=lambda: ["binance", "bybit", "okx"])
+    exchanges: List[str] = field(default_factory=lambda: ["bingx"])
     quote: str = "USDT"
     market_types: List[str] = field(default_factory=lambda: ["spot", "swap"])
     # --- scanner ---
@@ -165,7 +166,7 @@ def build_settings(env: Dict[str, str] | None = None) -> Settings:
     s = Settings(
         db_path=db_path,
         artifact_dir=artifact_dir,
-        exchanges=_as_list(env.get("HUNTER_EXCHANGES"), ["binance", "bybit", "okx"]),
+        exchanges=_as_list(env.get("HUNTER_EXCHANGES"), ["bingx"]),
         quote=env.get("HUNTER_QUOTE", "USDT"),
         market_types=_as_list(env.get("HUNTER_MARKET_TYPES"), ["spot", "swap"]),
         max_symbols=int(env.get("HUNTER_MAX_SYMBOLS", "40")),
