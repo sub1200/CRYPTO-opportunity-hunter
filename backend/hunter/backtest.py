@@ -135,7 +135,8 @@ def run_backtest(
 
             # Conservative: stop is checked before targets if both touch the same bar.
             if hit_stop():
-                exit_parts(position["stop"] * (1.0 - sign * slip))
+                stop_ref = min(position["stop"], o) if direction == "LONG" else max(position["stop"], o)
+                exit_parts(stop_ref * (1.0 - sign * slip))
             else:
                 for part in list(position["open_parts"]):
                     if hit_target(part["target"]):
@@ -152,7 +153,8 @@ def run_backtest(
                             # conservatively close all remaining parts there.
                             # Do not assume the later targets were reached first.
                             if position["open_parts"] and hit_stop():
-                                exit_parts(position["stop"] * (1.0 - sign * slip))
+                                stop_ref = min(position["stop"], o) if direction == "LONG" else max(position["stop"], o)
+                                exit_parts(stop_ref * (1.0 - sign * slip))
                                 break
                 if position["open_parts"] and i - position["entry_bar"] >= cfg.max_holding_bars:
                     exit_parts(c * (1.0 - sign * slip))
@@ -236,7 +238,8 @@ def run_backtest(
                             else h >= position["stop"]
                         )
                         if same_bar_stop:
-                            stop_fill = position["stop"] * (1.0 - sign * slip)
+                            stop_ref = min(position["stop"], o) if direction == "LONG" else max(position["stop"], o)
+                            stop_fill = stop_ref * (1.0 - sign * slip)
                             realized = 0.0
                             for part in position["open_parts"]:
                                 part_notional = part["frac"] * cfg.notional
