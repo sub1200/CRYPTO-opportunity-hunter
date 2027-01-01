@@ -44,17 +44,11 @@ def init_db(conn: Optional[sqlite3.Connection] = None) -> sqlite3.Connection:
 
 
 def _ensure_paper_trade_columns(conn: sqlite3.Connection) -> None:
-    """Add paper-trade accounting fields to databases created by older releases."""
+    """Add tranche accounting fields to databases created by older releases."""
     existing = {row["name"] for row in conn.execute("PRAGMA table_info(paper_trades)")}
     additions = {
-        "remaining_fraction": "REAL NOT NULL DEFAULT 1.0",
-        "realized_pnl_pct": "REAL NOT NULL DEFAULT 0.0",
-        "tp1_exit_price": "REAL",
-        "tp2_exit_price": "REAL",
-        "tp3_exit_price": "REAL",
-        "fee_bps": "REAL NOT NULL DEFAULT 5.0",
-        "slippage_bps": "REAL NOT NULL DEFAULT 3.0",
         "remaining_pct": "REAL NOT NULL DEFAULT 100",
+        "realized_pnl_pct": "REAL NOT NULL DEFAULT 0",
         "exits_json": "TEXT NOT NULL DEFAULT '[]'",
     }
     for name, declaration in additions.items():
@@ -412,14 +406,9 @@ def upsert_paper_trade(conn: sqlite3.Connection, trade: Dict[str, Any]) -> None:
     cols = [
         "id", "signal_id", "symbol", "exchange", "direction", "entry_low", "entry_high",
         "entry_price", "stop_loss", "tp1", "tp2", "tp3", "opened_at", "closed_at",
-        "status", "exit_price", "pnl_pct", "notes", "remaining_fraction",
-        "realized_pnl_pct", "tp1_exit_price", "tp2_exit_price", "tp3_exit_price",
-        "fee_bps", "slippage_bps", "remaining_pct", "exits_json",
+        "status", "exit_price", "pnl_pct", "notes", "remaining_pct", "realized_pnl_pct", "exits_json",
     ]
-    defaults = {
-        "remaining_fraction": 1.0, "realized_pnl_pct": 0.0, "fee_bps": 5.0,
-        "slippage_bps": 3.0, "remaining_pct": 100.0, "exits_json": "[]",
-    }
+    defaults = {"remaining_pct": 100.0, "realized_pnl_pct": 0.0, "exits_json": "[]"}
     values = [trade.get(name) if trade.get(name) is not None else defaults.get(name) for name in cols]
     marks = ",".join("?" for _ in cols)
     updates = ",".join(f"{name}=excluded.{name}" for name in cols if name != "id")
@@ -430,3 +419,62 @@ def upsert_paper_trade(conn: sqlite3.Connection, trade: Dict[str, Any]) -> None:
     )
     conn.commit()
 
+
+# --------------------------------------------------------------------------- backtests
+def save_backtest(conn: sqlite3.Connection, bt_id: str, symbol: str, exchange: str,
+                  timeframe: str, params: Dict[str, Any], metrics: Dict[str, Any],
+                  equity_curve: List[float]) -> None:
+    conn.execute(
+        """INSERT INTO backtests (id, created_at, symbol, exchange, timeframe, params, metrics, equity_curve)
+           VALUES (?,?,?,?,?,?,?,?)
+           ON CONFLICT(id) DO UPDATE SET metrics=excluded.metrics, equity_curve=excluded.equity_curve""",
+        (bt_id, utcnow_iso(), symbol, exchange, timeframe, json.dumps(params),
+         json.dumps(metrics), json.dumps(equity_curve)),
+    )
+    conn.commit()
+
+
+def latest_backtest(conn: sqlite3.Connection) -> Optional[Dict[str, Any]]:
+    row = conn.execute("SELECT * FROM backtests ORDER BY created_at DESC LIMIT 1").fetchone()
+    if not row:
+        return None
+    d = dict(row)
+    for key in ("params", "metrics", "equity_curve"):
+        try:
+            d[key] = json.loads(d[key]) if d.get(key) else None
+        except (json.JSONDecodeError, TypeError):
+            d[key] = None
+    return d
+
+
+# --------------------------------------------------------------------------- news
+def upsert_news(conn: sqlite3.Connection, item: Dict[str, Any]) -> None:
+    conn.execute(
+        """INSERT INTO news_items (id, published_at, source, title, url, symbols, classification,
+                                   sentiment, summary, fetched_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(id) DO UPDATE SET
+             classification=excluded.classification, sentiment=excluded.sentiment,
+             summary=excluded.summary, fetched_at=excluded.fetched_at""",
+        (
+            item["id"], item.get("published_at"), item.get("source"), item["title"], item["url"],
+            json.dumps(item.get("symbols") or []), item.get("classification"),
+            item.get("sentiment"), item.get("summary"), utcnow_iso(),
+        ),
+    )
+    conn.commit()
+
+
+def list_news(conn: sqlite3.Connection, symbol: Optional[str] = None, limit: int = 30) -> List[Dict[str, Any]]:
+    rows = conn.execute("SELECT * FROM news_items ORDER BY published_at DESC LIMIT ?", (max(limit * 3, 50),)).fetchall()
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["symbols"] = json.loads(d.get("symbols") or "[]")
+        except (json.JSONDecodeError, TypeError):
+            d["symbols"] = []
+        if symbol and symbol.upper() not in [s.upper() for s in d["symbols"]]:
+            continue
+        out.append(d)
+    return out[:limit]
