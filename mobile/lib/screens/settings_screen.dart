@@ -142,6 +142,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     : 'Requires a running API server with WebSocket enabled at the API URL above. GitHub artifacts alone do not provide live streaming.',
                 style: const TextStyle(fontSize: 11.5, color: AppColors.muted, height: 1.4),
               ),
+              if (state.livePrices.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(lang == 'ar' ? 'آخر الأسعار المستلمة' : 'Latest received prices',
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                const SizedBox(height: 4),
+                ...state.livePrices.entries.take(8).map(
+                  (entry) => Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    child: Row(
+                      children: [
+                        Expanded(child: Text(entry.key, style: const TextStyle(fontSize: 12))),
+                        Text(entry.value, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
