@@ -42,6 +42,10 @@ class DashboardScreen extends StatelessWidget {
         ? 0.0
         : signals.map((s) => s.score).reduce((a, b) => a + b) / signals.length;
     final cond = bundle.condition;
+    final dataAge = state.lastUpdated == null
+        ? null
+        : DateTime.now().difference(state.lastUpdated!);
+    final dataIsStale = dataAge == null || dataAge.inMinutes >= 30;
 
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
@@ -90,6 +94,25 @@ class DashboardScreen extends StatelessWidget {
           title: L.t(lang, 'dataStatus'),
           child: Column(
             children: [
+              if (dataIsStale)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(Icons.warning_amber_rounded, color: AppColors.warn, size: 18),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          lang == 'ar'
+                              ? 'تنبيه: بيانات السوق أقدم من 30 دقيقة أو لا يتوفر وقت فحص موثوق. تحديث الشاشة لا يشغّل فحصاً جديداً.'
+                              : 'Warning: market data is over 30 minutes old or has no verified scan time. Refreshing this screen does not start a new market scan.',
+                          style: const TextStyle(fontSize: 11.5, color: AppColors.warn),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               KvRow(L.t(lang, 'lastUpdated'), fmtTimeAgo(state.lastUpdated, lang)),
               KvRow(
                 L.t(lang, 'lastScan'),
