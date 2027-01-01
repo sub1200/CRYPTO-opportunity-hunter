@@ -26,7 +26,7 @@ from .paper import paper_stats
 
 logger = logging.getLogger(__name__)
 
-DISCLAIMER = "Analysis only. VST demo trading is isolated from live trading. No live orders."
+DISCLAIMER = "Analysis only. Not financial advice. VST demo trading is isolated from live trading. No live orders."
 
 
 class VSTClaimRequest(BaseModel):
