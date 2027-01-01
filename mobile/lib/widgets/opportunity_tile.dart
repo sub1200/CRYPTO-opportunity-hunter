@@ -16,7 +16,9 @@ class OpportunityTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final o = opportunity;
-    final lang = context.select<AppState, String>((s) => s.prefs.language);
+    final state = context.watch<AppState>();
+    final lang = state.prefs.language;
+    final livePrice = state.livePriceFor(o.exchange, o.marketType, o.symbol);
     return InkWell(
       onTap: () => Navigator.push(
         context,
@@ -56,9 +58,17 @@ class OpportunityTile extends StatelessWidget {
                     '${o.exchange} · ${o.marketType} · ${L.t(lang, 'score')} ${o.score.toStringAsFixed(1)}',
                     style: const TextStyle(fontSize: 11.5, color: AppColors.muted),
                   ),
-                  Text(
-                    '${fmtPrice(o.price)} · ${o.category} · ${L.t(lang, 'confidence')} ${o.confidence.toStringAsFixed(0)}',
-                    style: const TextStyle(fontSize: 11.5, color: AppColors.muted),
+                  Row(
+                    children: [
+                      Text(
+                        '${fmtPrice(livePrice ?? o.price)} · ${o.category} · ${L.t(lang, 'confidence')} ${o.confidence.toStringAsFixed(0)}',
+                        style: const TextStyle(fontSize: 11.5, color: AppColors.muted),
+                      ),
+                      if (livePrice != null) ...[
+                        const SizedBox(width: 6),
+                        const Pill('LIVE', color: AppColors.bull, filled: true),
+                      ],
+                    ],
                   ),
                 ],
               ),

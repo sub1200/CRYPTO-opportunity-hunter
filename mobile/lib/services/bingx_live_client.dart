@@ -51,6 +51,21 @@ class BingXLiveClient {
     return null;
   }
 
+  /// Extract a valid positive last-traded price from BingX ticker payloads.
+  /// BingX may wrap the ticker object in a one-element data list.
+  static double? tickerPrice(Map<String, dynamic> event) {
+    final raw = event['data'];
+    final data = raw is Map
+        ? Map<String, dynamic>.from(raw)
+        : raw is List && raw.isNotEmpty && raw.first is Map
+            ? Map<String, dynamic>.from(raw.first as Map)
+            : <String, dynamic>{};
+    final rawPrice = data['lastPrice'] ?? data['last'] ?? data['close'] ?? data['c'];
+    final price = rawPrice is num ? rawPrice.toDouble() : double.tryParse('$rawPrice');
+    if (price == null || !price.isFinite || price <= 0) return null;
+    return price;
+  }
+
   void connect(Uri uri) {
     if (_disposed) throw StateError('BingXLiveClient has been disposed');
     _uri = uri;

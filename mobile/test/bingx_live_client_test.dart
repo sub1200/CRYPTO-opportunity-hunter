@@ -45,6 +45,26 @@ void main() {
       );
     });
 
+    test('extracts valid prices from object and list ticker payloads', () {
+      expect(
+        BingXLiveClient.tickerPrice({
+          'data': {'lastPrice': '123.45'}
+        }),
+        123.45,
+      );
+      expect(
+        BingXLiveClient.tickerPrice({
+          'data': [
+            {'last': 456.7}
+          ]
+        }),
+        456.7,
+      );
+      expect(BingXLiveClient.tickerPrice({'data': {'lastPrice': 'NaN'}}), isNull);
+      expect(BingXLiveClient.tickerPrice({'data': {'lastPrice': '-1'}}), isNull);
+      expect(BingXLiveClient.tickerPrice({'data': {}}), isNull);
+    });
+
     test('parses JSON text and binary websocket frames', () {
       const payload = '{"dataType":"BTC-USDT@ticker","data":{"lastPrice":"123"}}';
       expect(BingXLiveClient.parseFrame(payload)?['dataType'], 'BTC-USDT@ticker');

@@ -110,9 +110,11 @@ class _CoinDetailScreenState extends State<CoinDetailScreen> {
         break;
       }
     }
-    final price = analysis != null
+    final livePrice = state.livePriceFor(
+      widget.exchange, widget.marketType, widget.symbol);
+    final price = livePrice ?? (analysis != null
         ? dblOrNull(analysis['price'])
-        : (opp?.price ?? market?.price);
+        : (opp?.price ?? market?.price));
     final score = analysis != null
         ? dblOrNull(analysis['score'])
         : opp?.score;
@@ -142,8 +144,16 @@ class _CoinDetailScreenState extends State<CoinDetailScreen> {
                     const SizedBox(height: 3),
                     Text('${widget.exchange} · ${widget.marketType}',
                         style: const TextStyle(fontSize: 12, color: AppColors.muted)),
-                    Text(fmtPrice(price),
-                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                    Row(
+                      children: [
+                        Text(fmtPrice(price),
+                            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                        if (livePrice != null) ...[
+                          const SizedBox(width: 7),
+                          const Pill('LIVE', color: AppColors.bull, filled: true),
+                        ],
+                      ],
+                    ),
                     if (market != null)
                       Text(fmtSignedPct(market.change24h),
                           style: TextStyle(

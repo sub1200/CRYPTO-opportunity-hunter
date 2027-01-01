@@ -31,6 +31,8 @@ class AppState extends ChangeNotifier {
   final Map<String, String> _liveChannelSignatures = {};
   final Map<String, Map<String, dynamic>> liveLatestEvents = {};
   final Map<String, String> livePrices = {};
+  final Map<String, DateTime> _livePriceTimes = {};
+  Timer? _liveFreshnessTimer;
   bool liveConnected = false;
   String? liveError;
   int liveUpdateCount = 0;
@@ -246,11 +248,30 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Returns a live ticker only while it is recent. Callers must fall back to
+  /// the REST/artifact snapshot when this returns null.
+  double? livePriceFor(String exchange, String marketType, String symbol) {
+    if (!prefs.liveMarketEnabled || exchange.toLowerCase() != 'bingx') return null;
+    final normalized = symbol.split(':').first;
+    final key = '$marketType:$normalized';
+    final updatedAt = _livePriceTimes[key];
+    if (updatedAt == null || DateTime.now().difference(updatedAt) > const Duration(seconds: 15)) {
+      return null;
+    }
+    final value = double.tryParse(livePrices[key] ?? '');
+    return value != null && value.isFinite && value > 0 ? value : null;
+  }
+
   Future<void> setLiveMarketEnabled(bool enabled) async {
     prefs.liveMarketEnabled = enabled;
     if (enabled) {
+      _liveFreshnessTimer ??= Timer.periodic(const Duration(seconds: 5), (_) {
+        if (livePrices.isNotEmpty) notifyListeners();
+      });
       await _syncLiveStreams(force: true);
     } else {
+      _liveFreshnessTimer?.cancel();
+      _liveFreshnessTimer = null;
       await _stopLiveStreams();
     }
     notifyListeners();
@@ -294,16 +315,12 @@ class AppState extends ChangeNotifier {
               final channel = event['dataType']?.toString();
               if (channel != null) {
                 liveLatestEvents[type + ':' + channel] = event;
-                final rawData = event['data'];
-                final data = rawData is Map
-                    ? Map<String, dynamic>.from(rawData)
-                    : rawData is List && rawData.isNotEmpty && rawData.first is Map
-                        ? Map<String, dynamic>.from(rawData.first as Map)
-                        : <String, dynamic>{};
-                final price = data['lastPrice'] ?? data['last'] ?? data['close'] ?? data['c'];
+                final price = BingXLiveClient.tickerPrice(event);
                 if (price != null) {
                   final symbol = channel.split('@').first.replaceAll('-', '/');
-                  livePrices[type + ':' + symbol] = price.toString();
+                  final key = '$type:$symbol';
+                  livePrices[key] = price.toString();
+                  _livePriceTimes[key] = DateTime.now();
                 }
               }
               liveUpdateCount++;
@@ -342,6 +359,7 @@ class AppState extends ChangeNotifier {
     liveError = null;
     liveLatestEvents.clear();
     livePrices.clear();
+    _livePriceTimes.clear();
   }
   void setArtifactsBaseUrl(String url) {
     prefs.artifactsBaseUrl = url;
@@ -401,6 +419,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _timer?.cancel();
+    _liveFreshnessTimer?.cancel();
     for (final sub in _liveSubscriptions.values) {
       unawaited(sub.cancel());
     }
