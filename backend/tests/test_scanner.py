@@ -41,6 +41,10 @@ def test_run_scan_produces_artifacts(tmp_path):
     assert latest["opportunities"]
     assert "market_condition" in latest
     assert latest["disclaimer"].startswith("Analysis only")
+    performance = latest["scan"].get("performance", {})
+    assert performance.get("phase_timings", {}).get("discovery_sec") is not None
+    assert performance.get("phase_timings", {}).get("analysis_sec") is not None
+    assert isinstance(performance.get("slowest_symbols"), list)
     # A scan row was recorded
     scan = db.latest_scan(conn)
     assert scan["status"] in ("ok", "partial")
