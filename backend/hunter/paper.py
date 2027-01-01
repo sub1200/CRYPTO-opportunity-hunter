@@ -49,7 +49,7 @@ def open_from_signal(conn: sqlite3.Connection, signal: Dict[str, Any]) -> Option
         "tp2": plan["tp2"], "tp3": plan["tp3"], "opened_at": utcnow_iso(),
         "closed_at": None, "status": "PENDING", "exit_price": None, "pnl_pct": None,
         "remaining_pct": 100.0, "realized_pnl_pct": 0.0, "exits_json": "[]",
-        "notes": f"score={signal.get('opportunity_score')} state={signal.get('state)}",
+        "notes": f"score={signal.get('opportunity_score')} state={signal.get('state')}",
     }
     upsert_paper_trade(conn, trade)
     return trade
