@@ -261,7 +261,73 @@ class AppState extends ChangeNotifier {
     for (final market in markets.where((m) => m.exchange.toLowerCase() == 'bingx')) {
       if (!channelsByType.containsKey(market.marketType)) continue;
       final symbol = market.symbol.split(':').first.replaceAll('/', '-').toUpperCase();
-      if (!RegExp(r'^[A-Z0-9]{2,20}-USDT
+      if (!symbol.endsWith('-USDT') || !RegExp(r'^[A-Z0-9]{2,20}-USDT').hasMatch(symbol)) continue;
+      final channel = symbol + '@ticker';
+      if (!channelsByType[market.marketType]!.contains(channel)) {
+        channelsByType[market.marketType]!.add(channel);
+      }
+    }
+
+    for (final type in ['spot', 'swap']) {
+      final channels = channelsByType[type]!.take(200).toList();
+      final signature = channels.join(',');
+      if (channels.isEmpty) {
+        await _stopLiveType(type);
+        continue;
+      }
+      if (!force && _liveChannelSignatures[type] == signature) continue;
+      await _stopLiveType(type);
+      try {
+        final client = BingXLiveClient();
+        final uri = BingXLiveClient.buildUri(prefs.apiBaseUrl, type, channels);
+        _liveClients[type] = client;
+        _liveChannelSignatures[type] = signature;
+        _liveSubscriptions[type] = client.events.listen(
+          (event) {
+            if (event['_status'] == 'connected') {
+              liveConnected = true;
+              liveError = null;
+            } else if (event['_status'] == 'reconnecting') {
+              liveConnected = false;
+            } else {
+              final channel = event['dataType']?.toString();
+              if (channel != null) liveLatestEvents[type + ':' + channel] = event;
+              liveUpdateCount++;
+              lastLiveUpdateAt = DateTime.now();
+            }
+            if (liveUpdateCount % 10 == 0 || event.containsKey('_status')) {
+              notifyListeners();
+            }
+          },
+          onError: (Object error) {
+            liveConnected = false;
+            liveError = error.runtimeType.toString();
+            notifyListeners();
+          },
+        );
+        client.connect(uri);
+      } catch (e) {
+        liveConnected = false;
+        liveError = e.toString();
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> _stopLiveType(String type) async {
+    await _liveSubscriptions.remove(type)?.cancel();
+    final client = _liveClients.remove(type);
+    await client?.dispose();
+    _liveChannelSignatures.remove(type);
+  }
+
+  Future<void> _stopLiveStreams() async {
+    await _stopLiveType('spot');
+    await _stopLiveType('swap');
+    liveConnected = false;
+    liveError = null;
+    liveLatestEvents.clear();
+  }
   void setArtifactsBaseUrl(String url) {
     prefs.artifactsBaseUrl = url;
     _chartsCache = null;
