@@ -148,6 +148,12 @@ def run_backtest(
                         position["open_parts"].remove(part)
                         if part["index"] == 0:
                             position["stop"] = entry  # move to breakeven after TP1
+                            # If price also revisits breakeven in this candle,
+                            # conservatively close all remaining parts there.
+                            # Do not assume the later targets were reached first.
+                            if position["open_parts"] and hit_stop():
+                                exit_parts(position["stop"] * (1.0 - sign * slip))
+                                break
                 if position["open_parts"] and i - position["entry_bar"] >= cfg.max_holding_bars:
                     exit_parts(c * (1.0 - sign * slip))
 
