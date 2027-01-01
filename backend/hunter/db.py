@@ -402,7 +402,8 @@ def upsert_paper_trade(conn: sqlite3.Connection, trade: Dict[str, Any]) -> None:
             "status", "exit_price", "pnl_pct", "notes", "remaining_fraction",
             "realized_pnl_pct", "tp1_exit_price", "tp2_exit_price", "tp3_exit_price",
             "fee_bps", "slippage_bps"]
-    values = [trade.get(c) for c in cols]
+    defaults = {"remaining_fraction": 1.0, "realized_pnl_pct": 0.0, "fee_bps": 5.0, "slippage_bps": 3.0}
+    values = [trade.get(c) if trade.get(c) is not None else defaults.get(c) for c in cols]
     marks = ",".join("?" for _ in cols)
     updates = ",".join(f"{c}=excluded.{c}" for c in cols if c != "id")
     conn.execute(
