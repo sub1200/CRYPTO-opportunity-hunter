@@ -11,6 +11,7 @@ import 'exchange_settings_screen.dart';
 import 'history_screen.dart';
 import 'performance_screen.dart';
 import 'risk_management_screen.dart';
+import 'vst_demo_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -213,6 +214,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 icon: Icons.shield_outlined,
                 label: L.t(lang, 'risk'),
                 onTap: () => _push(const RiskManagementScreen()),
+              ),
+              _LinkRow(
+                icon: Icons.science_outlined,
+                label: lang == 'ar' ? 'تداول BingX التجريبي (VST)' : 'BingX VST demo trading',
+                onTap: () => _push(const VstDemoScreen()),
               ),
             ],
           ),
