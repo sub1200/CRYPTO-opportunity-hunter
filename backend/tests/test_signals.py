@@ -138,9 +138,11 @@ def test_evaluate_signal_lifecycle():
     invalid = evaluate_signal(doc, plan["entry_mid"], opposite_structure=True)
     assert invalid["status"] == "INVALIDATED" and "invalidated" in invalid["events"]
 
-    # closed signals never change state
+    # Closed signals and fully completed TP3 signals never change state.
     already_closed = {**doc, "status": "SL"}
     assert evaluate_signal(already_closed, plan["tp3"] * 1.1)["status"] == "SL"
+    already_completed = {**doc, "status": "TP3"}
+    assert evaluate_signal(already_completed, plan["stop_loss"])["status"] == "TP3"
 
 
 def test_price_extended_guard():
