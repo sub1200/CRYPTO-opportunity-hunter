@@ -24,6 +24,9 @@ class Prefs {
       _sp.getString('artifactsBaseUrl') ?? AppConfig.defaultArtifactsBase;
   set artifactsBaseUrl(String v) => _sp.setString('artifactsBaseUrl', v);
 
+  bool get liveMarketEnabled => _sp.getBool('liveMarketEnabled') ?? false;
+  set liveMarketEnabled(bool v) => _sp.setBool('liveMarketEnabled', v);
+
   int get refreshSeconds => _sp.getInt('refreshSeconds') ?? AppConfig.defaultRefreshSeconds;
   set refreshSeconds(int v) => _sp.setInt('refreshSeconds', v);
 
