@@ -220,6 +220,42 @@ def run_backtest(
                         "exit_weight": 0.0,
                     }
                     pending = None
+                    # A newly filled entry is exposed to the remainder of this
+                    # same candle. If its stop was also touched, assume the
+                    # adverse stop happened first (conservative OHLC handling).
+                    if position is not None:
+                        sign = 1.0 if direction == "LONG" else -1.0
+                        same_bar_stop = (
+                            l <= position["stop"] if direction == "LONG"
+                            else h >= position["stop"]
+                        )
+                        if same_bar_stop:
+                            stop_fill = position["stop"] * (1.0 - sign * slip)
+                            realized = 0.0
+                            for part in position["open_parts"]:
+                                part_notional = part["frac"] * cfg.notional
+                                realized += part_notional * sign * (stop_fill / position["entry"] - 1.0)
+                                realized -= part_notional * fee
+                            realized -= cfg.notional * fee  # entry fee
+                            equity += realized
+                            equity_curve.append(equity)
+                            trades.append({
+                                "direction": direction,
+                                "signal_bar": int(position["signal_bar"]),
+                                "signal_ts": int(position["signal_ts"]),
+                                "entry_bar": int(position["fill_bar"]),
+                                "entry_ts": int(position["fill_ts"]),
+                                "entry_price": round(position["entry"], 8),
+                                "exit_price": round(stop_fill, 8),
+                                "exit_ts": ts,
+                                "bars_held": 0,
+                                "score": position["score"],
+                                "state": position["state"],
+                                "pnl": round(realized, 4),
+                                "return_pct": round(realized / cfg.notional * 100.0, 4),
+                                "funding_cost": 0.0,
+                            })
+                            position = None
 
         # ---------------------------------------------------- new signal at close (for next bar)
         if pending is None and position is None:
