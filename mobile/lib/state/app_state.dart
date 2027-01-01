@@ -30,6 +30,7 @@ class AppState extends ChangeNotifier {
   final Map<String, StreamSubscription<Map<String, dynamic>>> _liveSubscriptions = {};
   final Map<String, String> _liveChannelSignatures = {};
   final Map<String, Map<String, dynamic>> liveLatestEvents = {};
+  final Map<String, String> livePrices = {};
   bool liveConnected = false;
   String? liveError;
   int liveUpdateCount = 0;
@@ -291,7 +292,20 @@ class AppState extends ChangeNotifier {
               liveConnected = false;
             } else {
               final channel = event['dataType']?.toString();
-              if (channel != null) liveLatestEvents[type + ':' + channel] = event;
+              if (channel != null) {
+                liveLatestEvents[type + ':' + channel] = event;
+                final rawData = event['data'];
+                final data = rawData is Map
+                    ? Map<String, dynamic>.from(rawData)
+                    : rawData is List && rawData.isNotEmpty && rawData.first is Map
+                        ? Map<String, dynamic>.from(rawData.first as Map)
+                        : <String, dynamic>{};
+                final price = data['lastPrice'] ?? data['last'] ?? data['close'] ?? data['c'];
+                if (price != null) {
+                  final symbol = channel.split('@').first.replaceAll('-', '/');
+                  livePrices[type + ':' + symbol] = price.toString();
+                }
+              }
               liveUpdateCount++;
               lastLiveUpdateAt = DateTime.now();
             }
@@ -327,6 +341,7 @@ class AppState extends ChangeNotifier {
     liveConnected = false;
     liveError = null;
     liveLatestEvents.clear();
+    livePrices.clear();
   }
   void setArtifactsBaseUrl(String url) {
     prefs.artifactsBaseUrl = url;
