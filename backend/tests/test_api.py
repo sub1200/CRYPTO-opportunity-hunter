@@ -175,3 +175,50 @@ def test_live_market_stream_rejects_invalid_subscriptions(path):
         with client.websocket_connect(path):
             pass
     assert exc.value.code == 1008
+
+
+
+def test_vst_status_is_explicitly_demo_only(monkeypatch):
+    client, _ = _make_client()
+    monkeypatch.setenv("HUNTER_BINGX_VST_ENABLED", "true")
+    monkeypatch.setenv("BINGX_VST_API_KEY", "demo-key")
+    monkeypatch.setenv("BINGX_VST_SECRET_KEY", "demo-secret")
+    body = client.get("/api/v1/vst/status").json()
+    assert body["enabled"] is True
+    assert body["live_trading"] is False
+    assert body["environment"] == "BingX USDT-M VST demo only"
+    assert body["max_order_notional_usdt"] == 25.0
+
+
+def test_vst_private_routes_require_backend_token(monkeypatch):
+    client, _ = _make_client()
+    monkeypatch.setenv("HUNTER_VST_ACCESS_TOKEN", "test-access-token")
+    monkeypatch.setenv("HUNTER_BINGX_VST_ENABLED", "true")
+    monkeypatch.setenv("BINGX_VST_API_KEY", "demo-key")
+    monkeypatch.setenv("BINGX_VST_SECRET_KEY", "demo-secret")
+    response = client.get("/api/v1/vst/balance")
+    assert response.status_code == 401
+    assert response.json()["error"] == "vst_unauthorized"
+
+
+def test_vst_private_routes_fail_closed_without_access_token(monkeypatch):
+    client, _ = _make_client()
+    monkeypatch.delenv("HUNTER_VST_ACCESS_TOKEN", raising=False)
+    response = client.get("/api/v1/vst/positions")
+    assert response.status_code == 503
+    assert response.json()["error"] == "vst_access_not_configured"
+
+
+def test_vst_order_requires_exact_confirmation_before_auth(monkeypatch):
+    client, _ = _make_client()
+    response = client.post(
+        "/api/v1/vst/orders",
+        json={
+            "symbol": "BTC-USDT",
+            "side": "BUY",
+            "quantity": 0.0001,
+            "confirmation": "yes",
+        },
+    )
+    assert response.status_code == 400
+    assert response.json()["error"] == "confirmation_required"
