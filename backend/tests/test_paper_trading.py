@@ -1,10 +1,11 @@
 """Regression tests for paper-trade lifecycle and statistics."""
-from hunter.db import init_db, upsert_paper_trade
+from hunter.db import connect, init_db, upsert_paper_trade
 from hunter.paper import open_from_signal, paper_stats, update_open_trades
 
 
 def _conn():
-    return init_db()
+    conn = connect(':memory:')
+    return init_db(conn)
 
 
 def _signal(signal_id="sig-long", direction="LONG"):
