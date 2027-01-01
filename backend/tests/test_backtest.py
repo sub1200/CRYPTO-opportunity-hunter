@@ -1,6 +1,7 @@
 """Backtest correctness tests (no look-ahead, costs, metrics, walk-forward)."""
 from conftest import make_candles
 from hunter.backtest import BacktestConfig, compute_metrics, run_backtest, walk_forward
+from hunter.signals import build_trade_plan
 from hunter.config import Settings
 from hunter.indicators import compute_indicators
 
@@ -71,3 +72,33 @@ def test_walk_forward_returns_folds_and_oos():
         assert "out_of_sample" in fold
     assert "out_of_sample" in wf
     assert wf["total_oos_trades"] == wf["out_of_sample"]["sample_size"]
+
+
+def test_stop_is_counted_when_hit_on_entry_candle(monkeypatch):
+    import hunter.backtest as backtest
+
+    df = make_candles(125, trend=0.0, noise=0.001, seed=19)
+    plan = build_trade_plan("LONG", 100.0, 2.0, {}, Settings(db_path=":memory:"))
+    entry_bar = 101
+    df.loc[entry_bar, "open"] = plan.entry_high
+    df.loc[entry_bar, "high"] = plan.entry_high + 0.1
+    df.loc[entry_bar, "low"] = plan.stop_loss - 0.1
+    df.loc[entry_bar, "close"] = plan.stop_loss
+
+    def fake_setup(data, i, cfg, settings):
+        if i == 100:
+            return {"direction": "LONG", "plan": plan, "score": 80.0,
+                    "state": "CONFIRMED", "signal_bar": i}
+        return None
+
+    monkeypatch.setattr(backtest, "_setup_at", fake_setup)
+    cfg = BacktestConfig(window=100, fee_bps=0.0, slippage_bps=0.0,
+                         max_holding_bars=8, entry_expiry_bars=3)
+    result = run_backtest(df, cfg, Settings(db_path=":memory:"))
+
+    assert result["trades"]
+    trade = result["trades"][0]
+    assert trade["entry_bar"] == entry_bar
+    assert trade["exit_ts"] == int(df.loc[entry_bar, "ts"])
+    assert trade["bars_held"] == 0
+    assert trade["pnl"] < 0
