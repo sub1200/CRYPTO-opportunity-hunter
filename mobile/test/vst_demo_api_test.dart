@@ -48,7 +48,7 @@ void main() {
 
     test('rejects invalid URL before making a request', () async {
       final api = VstDemoApi(client: MockClient((_) async => http.Response('{}', 200)));
-      expect(() => api.status('file:///tmp'), throwsA(isA<FormatException>()));
+      await expectLater(api.status('file:///tmp'), throwsA(isA<FormatException>()));
       api.close();
     });
 
