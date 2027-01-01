@@ -1,4 +1,4 @@
-"""Read-only FastAPI service exposing the analysis engine."""
+"""FastAPI analysis service with isolated BingX VST demo endpoints; no live trading."""
 from __future__ import annotations
 
 import logging
@@ -68,14 +68,13 @@ def create_app(
         title="Crypto Opportunity Hunter AI",
         version=__version__,
         description=(
-            "Read-only market analysis API. Detects early accumulation, volume/liquidity anomalies, "
-            "breakouts, sweeps, structure changes and derivatives activity. Analysis only — no trading."
+            "Market analysis API with isolated BingX USDT-M VST demo trading. No live trading endpoints."
         ),
     )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
-        allow_methods=["GET", "OPTIONS"],
+        allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["*"],
     )
     app.state.shared = shared
@@ -217,6 +216,22 @@ def create_app(
             return {"environment": "VST_DEMO", "positions": client.positions()}
         except BingXVSTError as exc:
             raise HTTPException(status_code=502, detail={"error": "vst_upstream_error", "detail": str(exc)}) from exc
+        finally:
+            client.close()
+
+    @app.get("/api/v1/vst/orders/{order_id}")
+    def vst_order_status(
+        order_id: str,
+        symbol: str = Query(..., pattern=r"^(BTC|ETH)-USDT$"),
+        x_hunter_vst_token: Optional[str] = Header(None, alias="X-Hunter-VST-Token"),
+    ):
+        if not order_id.isdigit() or len(order_id) > 24:
+            raise HTTPException(status_code=422, detail={"error": "invalid_order_id", "detail": "Order ID must be numeric"})
+        client = get_vst_client(x_hunter_vst_token)
+        try:
+            return {"environment": "VST_DEMO", "order": client.order_status(symbol, order_id)}
+        except (BingXVSTError, ValueError) as exc:
+            raise HTTPException(status_code=502, detail={"error": "vst_order_query_failed", "detail": str(exc)}) from exc
         finally:
             client.close()
 
@@ -479,6 +494,8 @@ def create_app(
             "telegram_enabled": bool(settings.telegram_enabled and settings.telegram_bot_token),
             "analysis_only": True,
             "automatic_trading": False,
+            "vst_demo_enabled": os.getenv("HUNTER_BINGX_VST_ENABLED", "").lower() in {"1", "true", "yes"},
+            "live_trading": False,
             "disclaimer": DISCLAIMER,
         }
 
