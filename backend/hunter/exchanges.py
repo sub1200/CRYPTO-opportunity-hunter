@@ -156,14 +156,11 @@ class ExchangeManager:
             if symbol not in pairs:
                 continue
             quote_volume = t.get("quoteVolume")
-            if quote_volume is None:
-                base_volume = t.get("baseVolume")
-                last = t.get("last")
-                if base_volume is not None and last is not None:
-                    quote_volume = float(base_volume) * float(last)
             qv_value = _to_float(quote_volume)
             if qv_value is None:
-                qv_value = 0.0
+                base_volume = _to_float(t.get("baseVolume"))
+                last = _to_float(t.get("last"))
+                qv_value = base_volume * last if base_volume is not None and last is not None else 0.0
             if qv_value < 0 or qv_value < min_quote_volume:
                 continue
             qv = qv_value
