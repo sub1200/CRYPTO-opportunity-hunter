@@ -141,3 +141,48 @@ def test_open_position_is_marked_to_market_at_end_of_data(monkeypatch):
     assert trade["entry_bar"] == final_bar
     assert trade["exit_ts"] == int(df.iloc[final_bar]["ts"])
     assert trade["bars_held"] == 0
+
+
+def test_breakeven_stop_closes_remaining_parts_in_tp1_candle(monkeypatch):
+    import hunter.backtest as backtest
+
+    df = make_candles(125, trend=0.0, noise=0.001, seed=29)
+    plan = build_trade_plan("LONG", 100.0, 2.0, {}, Settings(db_path=":memory:"))
+    signal_bar = len(df) - 4
+    entry_bar = signal_bar + 1
+    target_bar = entry_bar + 1
+
+    entry_values = {
+        "open": plan.entry_high,
+        "high": plan.entry_high + 0.1,
+        "low": plan.entry_low,
+        "close": plan.entry_high,
+    }
+    target_values = {
+        "open": plan.entry_high,
+        "high": plan.tp1 + 0.1,
+        "low": plan.entry_high,
+        "close": plan.entry_high,
+    }
+    for column, value in entry_values.items():
+        df.iloc[entry_bar, df.columns.get_loc(column)] = value
+    for column, value in target_values.items():
+        df.iloc[target_bar, df.columns.get_loc(column)] = value
+
+    def fake_setup(data, i, cfg, settings):
+        if i == signal_bar:
+            return {"direction": "LONG", "plan": plan, "score": 80.0,
+                    "state": "CONFIRMED", "signal_bar": i}
+        return None
+
+    monkeypatch.setattr(backtest, "_setup_at", fake_setup)
+    cfg = BacktestConfig(window=100, fee_bps=0.0, slippage_bps=0.0,
+                         max_holding_bars=100, entry_expiry_bars=3)
+    result = run_backtest(df, cfg, Settings(db_path=":memory:"))
+
+    assert len(result["trades"]) == 1
+    trade = result["trades"][0]
+    expected_exit = 0.4 * plan.tp1 + 0.6 * plan.entry_high
+    assert trade["exit_ts"] == int(df.iloc[target_bar]["ts"])
+    assert trade["bars_held"] == 1
+    assert abs(trade["exit_price"] - expected_exit) < 1e-6
