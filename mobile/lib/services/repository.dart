@@ -50,11 +50,25 @@ class Repository {
   String get _artifacts => prefs.artifactsBaseUrl.replaceAll(RegExp(r'/+$'), '');
   String get _api => prefs.apiBaseUrl.replaceAll(RegExp(r'/+$'), '');
 
+  /// Adds a unique query parameter so GitHub's raw-content CDN and intermediate
+  /// caches cannot keep returning an older JSON artifact after a manual refresh.
+  static Uri cacheBustedUri(String url, {int? nonce}) {
+    final uri = Uri.parse(url);
+    return uri.replace(queryParameters: {
+      ...uri.queryParameters,
+      '_refresh': (nonce ?? DateTime.now().microsecondsSinceEpoch).toString(),
+    });
+  }
+
   Future<Map<String, dynamic>> _getJson(String url) async {
     final http.Response resp;
     try {
       resp = await http
-          .get(Uri.parse(url), headers: {'Accept': 'application/json'})
+          .get(cacheBustedUri(url), headers: {
+            'Accept': 'application/json',
+            'Cache-Control': 'no-cache, no-store, max-age=0',
+            'Pragma': 'no-cache',
+          })
           .timeout(_timeout);
     } on TimeoutException {
       throw ApiException('Request timed out');
