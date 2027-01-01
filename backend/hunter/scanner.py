@@ -100,7 +100,7 @@ def run_scan(
     load_state(conn, settings)
     started = time.time()
     profile_started = time.perf_counter()
-    phase_timings: Dict[str, float] = {}
+    phase_timings: Dict[str, Any] = {}
     symbol_timings: List[Dict[str, Any]] = []
     started_at = utcnow_iso()
     scan_id = db.start_scan(conn, ",".join(settings.exchanges))
