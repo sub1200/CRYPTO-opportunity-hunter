@@ -139,6 +139,9 @@ def create_app(
         try:
             while True:
                 event = await queue.get()
+                if event is None:
+                    await websocket.close(code=1012, reason="Upstream market stream ended")
+                    return
                 await websocket.send_json(event)
         except WebSocketDisconnect:
             return
