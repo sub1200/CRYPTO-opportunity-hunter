@@ -245,6 +245,7 @@ class _VstDemoScreenState extends State<VstDemoScreen> {
                 TextField(
                   controller: _token,
                   obscureText: !_tokenVisible,
+                  onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
                     labelText: _t('VST backend access token', 'رمز الوصول لخادم VST'),
                     helperText: _t('Memory only: not saved on this device.', 'يبقى بالذاكرة فقط ولا يُحفظ على الهاتف.'),
