@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from .bingx_stream import BingXMarketStream
 
 logger = logging.getLogger(__name__)
+_STREAM_CLOSED = None
 
 
 @dataclass
@@ -23,6 +24,7 @@ class BingXStreamHub:
 
     Each downstream client gets a bounded queue. If a slow client falls behind,
     the oldest queued update is discarded to prevent unbounded memory growth.
+    A None queue item signals that the upstream stream ended unexpectedly.
     """
 
     def __init__(self, queue_size: int = 256) -> None:
@@ -76,6 +78,17 @@ class BingXStreamHub:
         except Exception as exc:
             logger.warning("Shared BingX stream failed: %s", type(exc).__name__)
         finally:
+            # Notify clients so they can close/reconnect instead of waiting forever.
+            for queue in tuple(group.subscribers):
+                if queue.full():
+                    try:
+                        queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        pass
+                try:
+                    queue.put_nowait(_STREAM_CLOSED)
+                except asyncio.QueueFull:
+                    pass
             # Do not remove a replacement group created after this task was cancelled.
             async with self._lock:
                 if self._groups.get(key) is group:
