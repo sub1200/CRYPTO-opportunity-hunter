@@ -64,7 +64,7 @@ class AppState extends ChangeNotifier {
       final data = await repo.fetchLatest();
       _detectSignalChanges(data);
       bundle = data;
-      if (prefs.liveMarketEnabled) _syncLiveStreams();
+      if (prefs.liveMarketEnabled) unawaited(_syncLiveStreams());
       // This is the data generation/scan time, not the time the phone fetched it.
       lastUpdated = data.generatedAt;
       error = null;
@@ -241,7 +241,7 @@ class AppState extends ChangeNotifier {
 
   void setApiBaseUrl(String url) {
     prefs.apiBaseUrl = url;
-    if (prefs.liveMarketEnabled) _syncLiveStreams(force: true);
+    if (prefs.liveMarketEnabled) unawaited(_syncLiveStreams(force: true));
     notifyListeners();
   }
 
