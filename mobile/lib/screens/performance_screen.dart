@@ -58,6 +58,16 @@ class PerformanceScreen extends StatelessWidget {
                     paper['average_pnl_pct'] != null
                         ? '${dbl(paper['average_pnl_pct']).toStringAsFixed(2)}%'
                         : '—'),
+                KvRow(L.t(lang, 'profitFactor'),
+                    numFmt(paper['profit_factor'], digits: 3)),
+                KvRow(L.t(lang, 'expectancy'),
+                    paper['expectancy_pct'] != null
+                        ? '${dbl(paper['expectancy_pct']).toStringAsFixed(2)}%'
+                        : '—'),
+                KvRow(L.t(lang, 'maxDrawdown'),
+                    paper['max_drawdown_pct'] != null
+                        ? '${dbl(paper['max_drawdown_pct']).toStringAsFixed(2)}%'
+                        : '—'),
                 if (paper['sample_adequate'] == false)
                   Padding(
                     padding: const EdgeInsets.only(top: 6),
