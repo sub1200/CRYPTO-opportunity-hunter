@@ -153,3 +153,72 @@ def test_init_db_migrates_existing_paper_trade_table():
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(paper_trades)")}
     assert {"remaining_fraction", "realized_pnl_pct", "tp1_exit_price",
             "tp2_exit_price", "tp3_exit_price", "fee_bps", "slippage_bps"} <= columns
+
+
+
+def test_partial_take_profits_reduce_position_and_weight_returns():
+    import json
+    conn = _conn()
+    open_from_signal(conn, _signal())
+    update_open_trades(conn, {"BTC/USDT": 100.0})
+    events = update_open_trades(conn, {"BTC/USDT": 111.0})
+    row = conn.execute("SELECT status, remaining_pct, realized_pnl_pct, exits_json FROM paper_trades").fetchone()
+    assert [event["event"] for event in events] == ["tp1", "tp2"]
+    assert row["status"] == "TP2" and row["remaining_pct"] == 30.0
+    assert row["realized_pnl_pct"] > 0
+    assert len(json.loads(row["exits_json"])) == 2
+
+
+def test_tp3_closes_remaining_position_and_persists_weighted_pnl():
+    import json
+    conn = _conn()
+    open_from_signal(conn, _signal())
+    update_open_trades(conn, {"BTC/USDT": 100.0})
+    update_open_trades(conn, {"BTC/USDT": 111.0})
+    events = update_open_trades(conn, {"BTC/USDT": 116.0})
+    row = conn.execute("SELECT status, remaining_pct, pnl_pct, exits_json FROM paper_trades").fetchone()
+    assert events[0]["event"] == "tp3"
+    assert row["status"] == "TP3" and row["remaining_pct"] == 0.0
+    assert row["pnl_pct"] > 0 and len(json.loads(row["exits_json"])) == 3
+
+
+def test_stop_loss_closes_only_remaining_fraction_after_partial_targets():
+    import json
+    conn = _conn()
+    open_from_signal(conn, _signal())
+    update_open_trades(conn, {"BTC/USDT": 100.0})
+    update_open_trades(conn, {"BTC/USDT": 106.0})
+    update_open_trades(conn, {"BTC/USDT": 94.0})
+    row = conn.execute("SELECT status, remaining_pct, pnl_pct, exits_json FROM paper_trades").fetchone()
+    exits = json.loads(row["exits_json"])
+    assert row["status"] == "SL" and row["remaining_pct"] == 0.0
+    assert exits[-1]["reason"] == "SL" and exits[-1]["fraction_pct"] == 60.0
+
+
+def test_short_partial_exits_use_correct_direction():
+    conn = _conn()
+    open_from_signal(conn, _signal(direction="SHORT"))
+    update_open_trades(conn, {"BTC/USDT": 100.0})
+    events = update_open_trades(conn, {"BTC/USDT": 89.0})
+    row = conn.execute("SELECT status, remaining_pct, realized_pnl_pct FROM paper_trades").fetchone()
+    assert [event["event"] for event in events] == ["tp1", "tp2"]
+    assert row["status"] == "TP2" and row["remaining_pct"] == 30.0
+    assert row["realized_pnl_pct"] > 0
+
+
+def test_paper_trade_migration_adds_partial_exit_columns():
+    conn = _conn()
+    names = {row["name"] for row in conn.execute("PRAGMA table_info(paper_trades)")}
+    assert {"remaining_pct", "realized_pnl_pct", "exits_json"} <= names
+
+
+def test_paper_stats_include_all_history_beyond_recent_200():
+    conn = _conn()
+    for i in range(205):
+        upsert_paper_trade(conn, {
+            "id": f"closed-{i}", "signal_id": f"closed-{i}", "symbol": "BTC/USDT",
+            "exchange": "bingx", "direction": "LONG", "status": "TP3",
+            "opened_at": f"2027-01-{(i % 28) + 1:02d}T00:00:00Z",
+            "closed_at": f"2027-01-{(i % 28) + 1:02d}T01:00:00Z", "pnl_pct": 1.0,
+        })
+    assert paper_stats(conn)["closed_trades"] == 205
