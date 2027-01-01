@@ -7,6 +7,7 @@ degrade gracefully instead of inventing data.
 from __future__ import annotations
 
 import logging
+import math
 import os
 import time
 from typing import Any, Dict, List, Optional
@@ -160,12 +161,12 @@ class ExchangeManager:
                 last = t.get("last")
                 if base_volume is not None and last is not None:
                     quote_volume = float(base_volume) * float(last)
-            try:
-                qv = float(quote_volume) if quote_volume is not None else 0.0
-            except (TypeError, ValueError):
-                qv = 0.0
-            if qv < min_quote_volume:
+            qv_value = _to_float(quote_volume)
+            if qv_value is None:
+                qv_value = 0.0
+            if qv_value < 0 or qv_value < min_quote_volume:
                 continue
+            qv = qv_value
             rows.append(
                 {
                     "symbol": symbol,
@@ -196,9 +197,23 @@ class ExchangeManager:
         if not raw:
             return None
         df = pd.DataFrame(raw, columns=["ts", "open", "high", "low", "close", "volume"])
-        df = df.dropna(subset=["open", "high", "low", "close"]).astype(
-            {"ts": "int64", "open": "float64", "high": "float64", "low": "float64", "close": "float64", "volume": "float64"}
+        numeric_columns = ["ts", "open", "high", "low", "close", "volume"]
+        for column in numeric_columns:
+            df[column] = pd.to_numeric(df[column], errors="coerce")
+        df = df.replace([float("inf"), float("-inf")], float("nan"))
+        df = df.dropna(subset=numeric_columns)
+        if df.empty:
+            return None
+        df = df.astype({"ts": "int64", "open": "float64", "high": "float64",
+                        "low": "float64", "close": "float64", "volume": "float64"})
+        valid = (
+            (df["ts"] > 0)
+            & (df[["open", "high", "low", "close"]] > 0).all(axis=1)
+            & (df["volume"] >= 0)
+            & (df["high"] >= df[["open", "low", "close"]].max(axis=1))
+            & (df["low"] <= df[["open", "high", "close"]].min(axis=1))
         )
+        df = df.loc[valid].sort_values("ts").drop_duplicates(subset=["ts"], keep="last").reset_index(drop=True)
         if df.empty:
             return None
         tf_ms = TIMEFRAME_MS.get(timeframe, 60_000)
@@ -296,6 +311,6 @@ def _to_float(value: Any) -> Optional[float]:
         if value is None:
             return None
         f = float(value)
-        return f if f == f else None
+        return f if math.isfinite(f) else None
     except (TypeError, ValueError):
         return None
