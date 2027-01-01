@@ -30,6 +30,8 @@ TIMEFRAME_MS = {
 
 # (exchange, market_type) -> ccxt class name
 CLIENT_CLASSES = {
+    ("bingx", "spot"): "bingx",
+    ("bingx", "swap"): "bingx",
     ("binance", "spot"): "binance",
     ("binance", "swap"): "binanceusdm",
     ("bybit", "spot"): "bybit",

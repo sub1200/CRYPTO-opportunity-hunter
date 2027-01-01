@@ -2,16 +2,18 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections import deque
 from typing import Any, Dict, Optional
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__, db
+from .bingx_stream import BingXMarketStream
 from .config import Settings, get_settings
 from .engine import analyze_symbol
 from .exchanges import ExchangeManager
@@ -105,6 +107,44 @@ def create_app(
             status_code=500,
             content={"error": "internal_error", "detail": type(exc).__name__, "time": utcnow_iso()},
         )
+
+    # ------------------------------------------------------------------ public live market stream
+    @app.websocket("/ws/v1/market")
+    async def live_market_stream(websocket: WebSocket):
+        market_type = (websocket.query_params.get("market_type") or "spot").lower()
+        raw_channels = websocket.query_params.get("channels") or ""
+        channels = list(dict.fromkeys(x.strip() for x in raw_channels.split(",") if x.strip()))
+        if market_type not in ("spot", "swap") or not channels or len(channels) > 200:
+            await websocket.close(code=1008, reason="Invalid market_type or channel count")
+            return
+
+        spot_pattern = re.compile(
+            r"^[A-Z0-9]{2,20}-USDT@(trade|ticker|lastPrice|bookTicker|depth(5|10|20|50)|"
+            r"kline_(1min|5min|15min|30min|60min|4hour|1day))$"
+        )
+        swap_pattern = re.compile(
+            r"^[A-Z0-9]{2,20}-USDT@(trade|ticker|lastPrice|markPrice|bookTicker|"
+            r"depth(5|10|20|50|100)@(200ms|500ms)|"
+            r"kline_(1m|3m|5m|15m|30m|1h|2h|4h|6h|8h|12h|1d|3d|1w))$"
+        )
+        pattern = spot_pattern if market_type == "spot" else swap_pattern
+        if any(not pattern.fullmatch(channel) for channel in channels):
+            await websocket.close(code=1008, reason="Unsupported BingX channel")
+            return
+
+        await websocket.accept()
+        stream = BingXMarketStream(market_type, channels)
+        try:
+            async for event in stream.messages():
+                await websocket.send_json(event)
+        except WebSocketDisconnect:
+            return
+        except Exception as exc:
+            logger.warning("BingX WebSocket client disconnected: %s", type(exc).__name__)
+            try:
+                await websocket.close(code=1011, reason="Market stream unavailable")
+            except Exception:
+                pass
 
     # ------------------------------------------------------------------ routes
     @app.get("/")

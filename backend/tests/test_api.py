@@ -1,5 +1,7 @@
 """API endpoint tests using an in-memory DB and a deterministic fake exchange manager."""
+import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from conftest import FakeExchangeManager
 from hunter import db
@@ -156,3 +158,20 @@ def test_performance_and_settings():
     assert "weights" in settings_body
     # secrets are never returned
     assert "telegram_bot_token" not in settings_body
+
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/ws/v1/market?market_type=spot&channels=BTC-USDT%40invalid",
+        "/ws/v1/market?market_type=unknown&channels=BTC-USDT%40trade",
+        "/ws/v1/market?market_type=spot&channels=",
+    ],
+)
+def test_live_market_stream_rejects_invalid_subscriptions(path):
+    client, _ = _make_client()
+    with pytest.raises(WebSocketDisconnect) as exc:
+        with client.websocket_connect(path):
+            pass
+    assert exc.value.code == 1008

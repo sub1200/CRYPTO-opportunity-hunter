@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import local
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -95,6 +97,7 @@ def run_scan(
     with_news: bool = True,
 ) -> Dict[str, Any]:
     settings = settings or get_settings()
+    injected_manager = manager is not None
     manager = manager or ExchangeManager(settings)
     conn = conn or db.init_db()
     load_state(conn, settings)
@@ -152,29 +155,56 @@ def run_scan(
     now = utcnow_iso()
 
     phase_started = time.perf_counter()
-    for c in selected:
+    analysis_local = local()
+
+    def analyze_candidate(candidate):
+        symbol = candidate["symbol"]
+        exchange = candidate["exchange"]
+        market_type = candidate["market_type"]
         symbol_started = time.perf_counter()
-        symbol, exchange, market_type = c["symbol"], c["exchange"], c["market_type"]
-        db.upsert_market(conn, {**c, "updated_at": utcnow_iso()})
+        worker_manager = manager if injected_manager else getattr(analysis_local, "manager", None)
+        if worker_manager is None:
+            # Each worker owns its CCXT clients; do not share mutable exchange sessions
+            # across threads. Market metadata is cached per worker by ExchangeManager.
+            worker_manager = ExchangeManager(settings)
+            analysis_local.manager = worker_manager
         try:
-            res = analyze_symbol(
-                manager, exchange, market_type, symbol,
+            result = analyze_symbol(
+                worker_manager, exchange, market_type, symbol,
                 settings=settings, regime=regime, news_items=[
                     n for n in news_items if symbol.split("/")[0] in (n.get("symbols") or [])
                 ][:5],
                 created_at=now,
             )
+            return candidate, result, round(time.perf_counter() - symbol_started, 3), None
         except Exception as exc:  # pragma: no cover - network dependent
-            errors.append(f"{exchange}:{market_type}:{symbol}: {type(exc).__name__}: {exc}")
-            symbol_timings.append({"market": _key(exchange, market_type, symbol), "duration_sec": round(time.perf_counter() - symbol_started, 3), "result": "exception"})
+            return candidate, None, round(time.perf_counter() - symbol_started, 3), f"{type(exc).__name__}: {exc}"
+
+    # Keep DB writes and signal lifecycle on the main thread. In production each
+    # analysis worker owns its own exchange clients; tests may inject a fake manager.
+    for c in selected:
+        db.upsert_market(conn, {**c, "updated_at": utcnow_iso()})
+
+    workers = 1 if injected_manager else max(1, min(16, int(settings.analysis_workers)))
+    if workers == 1:
+        analyzed = [analyze_candidate(c) for c in selected]
+    else:
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="hunter-analysis") as pool:
+            analyzed = list(pool.map(analyze_candidate, selected))
+
+    for c, res, duration, error in analyzed:
+        symbol, exchange, market_type = c["symbol"], c["exchange"], c["market_type"]
+        key = _key(exchange, market_type, symbol)
+        if error:
+            errors.append(f"{exchange}:{market_type}:{symbol}: {error}")
+            symbol_timings.append({"market": key, "duration_sec": duration, "result": "exception"})
             continue
         if res.get("error"):
             errors.append(f"{exchange}:{market_type}:{symbol}: {res['error']}")
-            symbol_timings.append({"market": _key(exchange, market_type, symbol), "duration_sec": round(time.perf_counter() - symbol_started, 3), "result": res["error"]})
+            symbol_timings.append({"market": key, "duration_sec": duration, "result": res["error"]})
             continue
-        key = _key(exchange, market_type, symbol)
         analyses[key] = res
-        symbol_timings.append({"market": key, "duration_sec": round(time.perf_counter() - symbol_started, 3), "result": "ok"})
+        symbol_timings.append({"market": key, "duration_sec": duration, "result": "ok"})
         db.save_analysis(conn, symbol, exchange, market_type, float(res.get("score") or 0),
                          res.get("direction") or "NEUTRAL", res)
 
@@ -215,6 +245,7 @@ def run_scan(
                     notifier.notify_signal(sig)
                 open_from_signal(conn, sig)
 
+    phase_timings["analysis_workers"] = workers
     phase_timings["analysis_sec"] = round(time.perf_counter() - phase_started, 3)
     phase_timings["symbols_sec"] = round(sum(x["duration_sec"] for x in symbol_timings), 3)
     slowest_symbols = sorted(symbol_timings, key=lambda x: x["duration_sec"], reverse=True)[:10]
