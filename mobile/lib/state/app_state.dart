@@ -4,8 +4,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../models/models.dart';
-import '../services/notifier.dart';
 import '../services/bingx_live_client.dart';
+import '../services/notifier.dart';
 import '../services/prefs.dart';
 import '../services/repository.dart';
 
@@ -455,6 +455,12 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _timer?.cancel();
+    for (final subscription in _liveSubscriptions.values) {
+      unawaited(subscription.cancel());
+    }
+    for (final client in _liveClients.values) {
+      unawaited(client.dispose());
+    }
     super.dispose();
   }
 }
