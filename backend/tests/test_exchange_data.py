@@ -37,10 +37,10 @@ def test_float_conversion_rejects_non_finite_values():
 
 def test_top_symbols_handles_malformed_quote_volume(monkeypatch):
     manager = ExchangeManager(Settings(exchanges=[], market_types=["spot"]))
-    monkeypatch.setattr(manager, "list_pairs", lambda exchange, market_type: ["GOOD/USDT", "BAD/USDT"])
+    monkeypatch.setattr(manager, "list_pairs", lambda exchange, market_type: ["GOOD/USDT", "BAD/USDT", "BADPRICE/USDT"])
     monkeypatch.setattr(manager, "fetch_tickers", lambda exchange, market_type: {
         "GOOD/USDT": {"quoteVolume": None, "baseVolume": "2", "last": "5"},
-        "BAD/USDT": {"quoteVolume": float("inf"), "baseVolume": "nan", "last": "5"},
+        "BAD/USDT": {"quoteVolume": float("inf"), "baseVolume": "nan", "last": "5"},\n        "BADPRICE/USDT": {"quoteVolume": "1000", "baseVolume": "10", "last": float("inf")},
     })
 
     rows = manager.top_symbols("fake", "spot", limit=10, min_quote_volume=0)
