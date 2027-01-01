@@ -28,7 +28,7 @@ def test_vst_destination_is_fixed_and_signed_get():
 
     def handler(request):
         seen["url"] = str(request.url)
-        seen["headers"] = dict(request.headers)
+        seen["headers"] = request.headers
         params = dict(request.url.params)
         signature = params.pop("signature")
         canonical = "&".join(f"{key}={params[key]}" for key in sorted(params))
@@ -40,7 +40,7 @@ def test_vst_destination_is_fixed_and_signed_get():
     result = client.account_balance()
     assert result == {"balance": "100000"}
     assert seen["url"].startswith(VST_BASE_URL + "/")
-    assert "X-BX-APIKEY" in seen["headers"]
+    assert seen["headers"]["X-BX-APIKEY"] == "demo-api-key"
     assert seen["headers"]["X-SOURCE-KEY"] == "BX-AI-SKILL"
     assert "open-api.bingx.com/" not in seen["url"].replace(VST_BASE_URL, "")
     client.close()
