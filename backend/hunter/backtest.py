@@ -135,7 +135,8 @@ def run_backtest(
 
             # Conservative: stop is checked before targets if both touch the same bar.
             if hit_stop():
-                exit_parts(position["stop"] * (1.0 - sign * slip))
+                stop_ref = min(position["stop"], o) if direction == "LONG" else max(position["stop"], o)
+                exit_parts(stop_ref * (1.0 - sign * slip))
             else:
                 for part in list(position["open_parts"]):
                     if hit_target(part["target"]):
@@ -148,6 +149,13 @@ def run_backtest(
                         position["open_parts"].remove(part)
                         if part["index"] == 0:
                             position["stop"] = entry  # move to breakeven after TP1
+                            # If price also revisits breakeven in this candle,
+                            # conservatively close all remaining parts there.
+                            # Do not assume the later targets were reached first.
+                            if position["open_parts"] and hit_stop():
+                                stop_ref = min(position["stop"], o) if direction == "LONG" else max(position["stop"], o)
+                                exit_parts(stop_ref * (1.0 - sign * slip))
+                                break
                 if position["open_parts"] and i - position["entry_bar"] >= cfg.max_holding_bars:
                     exit_parts(c * (1.0 - sign * slip))
 
@@ -220,6 +228,43 @@ def run_backtest(
                         "exit_weight": 0.0,
                     }
                     pending = None
+                    # A newly filled entry is exposed to the remainder of this
+                    # same candle. If its stop was also touched, assume the
+                    # adverse stop happened first (conservative OHLC handling).
+                    if position is not None:
+                        sign = 1.0 if direction == "LONG" else -1.0
+                        same_bar_stop = (
+                            l <= position["stop"] if direction == "LONG"
+                            else h >= position["stop"]
+                        )
+                        if same_bar_stop:
+                            stop_ref = min(position["stop"], o) if direction == "LONG" else max(position["stop"], o)
+                            stop_fill = stop_ref * (1.0 - sign * slip)
+                            realized = 0.0
+                            for part in position["open_parts"]:
+                                part_notional = part["frac"] * cfg.notional
+                                realized += part_notional * sign * (stop_fill / position["entry"] - 1.0)
+                                realized -= part_notional * fee
+                            realized -= cfg.notional * fee  # entry fee
+                            equity += realized
+                            equity_curve.append(equity)
+                            trades.append({
+                                "direction": direction,
+                                "signal_bar": int(position["signal_bar"]),
+                                "signal_ts": int(position["signal_ts"]),
+                                "entry_bar": int(position["fill_bar"]),
+                                "entry_ts": int(position["fill_ts"]),
+                                "entry_price": round(position["entry"], 8),
+                                "exit_price": round(stop_fill, 8),
+                                "exit_ts": ts,
+                                "bars_held": 0,
+                                "score": position["score"],
+                                "state": position["state"],
+                                "pnl": round(realized, 4),
+                                "return_pct": round(realized / cfg.notional * 100.0, 4),
+                                "funding_cost": 0.0,
+                            })
+                            position = None
 
         # ---------------------------------------------------- new signal at close (for next bar)
         if pending is None and position is None:
@@ -233,6 +278,48 @@ def run_backtest(
                     "signal_bar": i,
                     "ts": ts,
                 }
+
+    # Do not silently discard a position that is still open when history ends.
+    # Mark it to the final close, applying exit costs and estimated swap funding.
+    if position is not None and position["open_parts"]:
+        direction = position["direction"]
+        sign = 1.0 if direction == "LONG" else -1.0
+        final_bar = data.iloc[-1]
+        final_ts = int(final_bar["ts"])
+        final_close = float(final_bar["close"])
+        exit_fill = final_close * (1.0 - sign * slip)
+        realized = position["realized"]
+        for part in position["open_parts"]:
+            part_notional = part["frac"] * cfg.notional
+            realized += part_notional * sign * (exit_fill / position["entry"] - 1.0)
+            realized -= part_notional * fee
+            position["exit_weighted"] += part["frac"] * exit_fill
+            position["exit_weight"] += part["frac"]
+        funding = 0.0
+        if cfg.is_swap:
+            held_hours = max(0.0, (len(data) - 1 - position["entry_bar"]) * bar_hours)
+            funding = cfg.notional * (cfg.funding_bps_per_8h / 10000.0) * (held_hours / 8.0)
+        realized -= cfg.notional * fee + funding
+        equity += realized
+        equity_curve.append(equity)
+        avg_exit = position["exit_weighted"] / max(position["exit_weight"], 1e-9)
+        trades.append({
+            "direction": direction,
+            "signal_bar": int(position["signal_bar"]),
+            "signal_ts": int(position["signal_ts"]),
+            "entry_bar": int(position["fill_bar"]),
+            "entry_ts": int(position["fill_ts"]),
+            "entry_price": round(position["entry"], 8),
+            "exit_price": round(avg_exit, 8),
+            "exit_ts": final_ts,
+            "exit_reason": "end_of_data",
+            "bars_held": int(len(data) - 1 - position["entry_bar"]),
+            "score": position["score"],
+            "state": position["state"],
+            "pnl": round(realized, 4),
+            "return_pct": round(realized / cfg.notional * 100.0, 4),
+            "funding_cost": round(funding, 4),
+        })
 
     metrics = compute_metrics(trades, equity_curve, cfg.notional)
     return {

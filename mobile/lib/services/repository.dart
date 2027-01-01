@@ -50,11 +50,25 @@ class Repository {
   String get _artifacts => prefs.artifactsBaseUrl.replaceAll(RegExp(r'/+$'), '');
   String get _api => prefs.apiBaseUrl.replaceAll(RegExp(r'/+$'), '');
 
+  /// Adds a unique query parameter so GitHub's raw-content CDN and intermediate
+  /// caches cannot keep returning an older JSON artifact after a manual refresh.
+  static Uri cacheBustedUri(String url, {int? nonce}) {
+    final uri = Uri.parse(url);
+    return uri.replace(queryParameters: {
+      ...uri.queryParameters,
+      '_refresh': (nonce ?? DateTime.now().microsecondsSinceEpoch).toString(),
+    });
+  }
+
   Future<Map<String, dynamic>> _getJson(String url) async {
     final http.Response resp;
     try {
       resp = await http
-          .get(Uri.parse(url), headers: {'Accept': 'application/json'})
+          .get(cacheBustedUri(url), headers: {
+            'Accept': 'application/json',
+            'Cache-Control': 'no-cache, no-store, max-age=0',
+            'Pragma': 'no-cache',
+          })
           .timeout(_timeout);
     } on TimeoutException {
       throw ApiException('Request timed out');
@@ -89,9 +103,13 @@ class Repository {
   static DataBundle fromLatestJson(Map<String, dynamic> j) {
     Map<String, dynamic> asMap(dynamic v) =>
         v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{};
+    final scan = asMap(j['scan']);
+    final scanFinishedAt = DateTime.tryParse((scan['finished_at'] ?? '').toString());
+    final generatedAt = scanFinishedAt ??
+        DateTime.tryParse((j['generated_at'] ?? '').toString());
     return DataBundle(
-      generatedAt: DateTime.tryParse((j['generated_at'] ?? '').toString()),
-      scan: asMap(j['scan']),
+      generatedAt: generatedAt,
+      scan: scan,
       condition: MarketCondition.fromJson(asMap(j['market_condition'])),
       opportunities: (j['opportunities'] as List? ?? [])
           .map((e) => Opportunity.fromJson(asMap(e)))
@@ -110,6 +128,14 @@ class Repository {
       analyses: asMap(j['analyses']),
       limitations: (j['limitations'] as List? ?? []).map((e) => e.toString()).toList(),
     );
+  }
+
+  /// Returns the time of the underlying market scan, never the API request time.
+  /// A successful HTTP refresh does not mean the market data itself is fresh.
+  static DateTime? apiDataTimestamp(Map<String, dynamic> health) {
+    final lastScan = health['last_scan'];
+    if (lastScan is! Map) return null;
+    return DateTime.tryParse((lastScan['finished_at'] ?? '').toString());
   }
 
   Future<DataBundle> _fetchFromApi() async {
@@ -136,7 +162,7 @@ class Repository {
     };
 
     return DataBundle(
-      generatedAt: DateTime.now(),
+      generatedAt: apiDataTimestamp(health),
       scan: lastScan,
       condition: MarketCondition.fromJson(asMap(results[5]['regime'])),
       opportunities: (results[0]['items'] as List? ?? [])
@@ -198,14 +224,41 @@ class Repository {
 
   static List<List<double>> parseCandles(dynamic raw) {
     final out = <List<double>>[];
-    if (raw is List) {
-      for (final c in raw) {
-        if (c is List) {
-          out.add(c
-              .map((x) => x is num ? x.toDouble() : double.tryParse('$x') ?? 0.0)
-              .toList());
+    if (raw is! List) return out;
+
+    for (final candle in raw) {
+      // CCXT OHLCV rows must contain timestamp, OHLC prices and volume.
+      if (candle is! List || candle.length != 6) continue;
+      final values = <double>[];
+      var valid = true;
+      for (final value in candle) {
+        final parsed = value is num ? value.toDouble() : double.tryParse('$value');
+        if (parsed == null || !parsed.isFinite) {
+          valid = false;
+          break;
         }
+        values.add(parsed);
       }
+      if (!valid) continue;
+
+      final timestamp = values[0];
+      final open = values[1];
+      final high = values[2];
+      final low = values[3];
+      final close = values[4];
+      final volume = values[5];
+      if (timestamp <= 0 ||
+          timestamp != timestamp.roundToDouble() ||
+          open <= 0 ||
+          high <= 0 ||
+          low <= 0 ||
+          close <= 0 ||
+          volume < 0 ||
+          high < [open, low, close].reduce((a, b) => a > b ? a : b) ||
+          low > [open, high, close].reduce((a, b) => a < b ? a : b)) {
+        continue;
+      }
+      out.add(values);
     }
     return out;
   }

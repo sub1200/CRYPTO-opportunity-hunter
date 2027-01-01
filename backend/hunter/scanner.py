@@ -99,14 +99,20 @@ def run_scan(
     conn = conn or db.init_db()
     load_state(conn, settings)
     started = time.time()
+    profile_started = time.perf_counter()
+    phase_timings: Dict[str, Any] = {}
+    symbol_timings: List[Dict[str, Any]] = []
     started_at = utcnow_iso()
     scan_id = db.start_scan(conn, ",".join(settings.exchanges))
     errors: List[str] = []
     notifier = TelegramNotifier(settings, conn) if notify else None
 
     # ------------------------------------------------------------ discovery
+    phase_started = time.perf_counter()
+    discovery_timings: Dict[str, float] = {}
     candidates: List[Dict[str, Any]] = []
     for pair in manager.configured_pairs():
+        pair_started = time.perf_counter()
         try:
             rows = manager.top_symbols(
                 pair["exchange"], pair["market_type"],
@@ -115,13 +121,20 @@ def run_scan(
             candidates.extend(rows)
         except Exception as exc:  # pragma: no cover - network dependent
             errors.append(f"discovery {pair['exchange']}:{pair['market_type']}: {type(exc).__name__}")
+        finally:
+            discovery_timings[f"{pair['exchange']}:{pair['market_type']}"] = round(time.perf_counter() - pair_started, 3)
     candidates.sort(key=lambda r: r.get("quote_volume_24h") or 0, reverse=True)
     limit = symbols_limit or settings.max_symbols
     selected = candidates[:limit]
+    phase_timings["discovery_sec"] = round(time.perf_counter() - phase_started, 3)
+    phase_timings["discovery_by_market_sec"] = discovery_timings
 
     # ------------------------------------------------------------ shared context
+    phase_started = time.perf_counter()
     regime = build_regime(manager, settings)
+    phase_timings["regime_sec"] = round(time.perf_counter() - phase_started, 3)
     news_items: List[Dict[str, Any]] = []
+    phase_started = time.perf_counter()
     if with_news:
         try:
             bases = sorted({c["symbol"].split("/")[0] for c in selected})[:8]
@@ -131,13 +144,16 @@ def run_scan(
                 db.upsert_news(conn, it)
         except Exception as exc:  # pragma: no cover
             errors.append(f"news: {type(exc).__name__}")
+    phase_timings["news_sec"] = round(time.perf_counter() - phase_started, 3)
 
     opportunities: List[Dict[str, Any]] = []
     new_signals: List[Dict[str, Any]] = []
     analyses: Dict[str, Any] = {}
     now = utcnow_iso()
 
+    phase_started = time.perf_counter()
     for c in selected:
+        symbol_started = time.perf_counter()
         symbol, exchange, market_type = c["symbol"], c["exchange"], c["market_type"]
         db.upsert_market(conn, {**c, "updated_at": utcnow_iso()})
         try:
@@ -150,12 +166,15 @@ def run_scan(
             )
         except Exception as exc:  # pragma: no cover - network dependent
             errors.append(f"{exchange}:{market_type}:{symbol}: {type(exc).__name__}: {exc}")
+            symbol_timings.append({"market": _key(exchange, market_type, symbol), "duration_sec": round(time.perf_counter() - symbol_started, 3), "result": "exception"})
             continue
         if res.get("error"):
             errors.append(f"{exchange}:{market_type}:{symbol}: {res['error']}")
+            symbol_timings.append({"market": _key(exchange, market_type, symbol), "duration_sec": round(time.perf_counter() - symbol_started, 3), "result": res["error"]})
             continue
         key = _key(exchange, market_type, symbol)
         analyses[key] = res
+        symbol_timings.append({"market": key, "duration_sec": round(time.perf_counter() - symbol_started, 3), "result": "ok"})
         db.save_analysis(conn, symbol, exchange, market_type, float(res.get("score") or 0),
                          res.get("direction") or "NEUTRAL", res)
 
@@ -196,7 +215,12 @@ def run_scan(
                     notifier.notify_signal(sig)
                 open_from_signal(conn, sig)
 
+    phase_timings["analysis_sec"] = round(time.perf_counter() - phase_started, 3)
+    phase_timings["symbols_sec"] = round(sum(x["duration_sec"] for x in symbol_timings), 3)
+    slowest_symbols = sorted(symbol_timings, key=lambda x: x["duration_sec"], reverse=True)[:10]
+
     # ------------------------------------------------------------ signal lifecycle
+    phase_started = time.perf_counter()
     active = db.active_signals(conn)
     prices: Dict[str, float] = {}
     for key, res in analyses.items():
@@ -282,22 +306,29 @@ def run_scan(
                 else:
                     notifier.notify_event(sig, ev)
 
+    phase_timings["signal_lifecycle_sec"] = round(time.perf_counter() - phase_started, 3)
+
     # ------------------------------------------------------------ paper trading
+    phase_started = time.perf_counter()
     try:
         paper_events = update_open_trades(conn, prices)
     except Exception as exc:  # pragma: no cover
         paper_events = []
         errors.append(f"paper: {type(exc).__name__}")
+    phase_timings["paper_trading_sec"] = round(time.perf_counter() - phase_started, 3)
 
     opportunities.sort(key=lambda o: o.get("score") or 0, reverse=True)
     status = "ok" if not errors else ("partial" if analyses else "failed")
     duration = round(time.time() - started, 2)
-    meta = {"duration_sec": duration, "weights": settings.weights, "thresholds": {"min_score": settings.min_score}}
+    phase_timings["pre_publish_sec"] = round(time.perf_counter() - profile_started, 3)
+    meta = {"duration_sec": duration, "phase_timings": phase_timings, "slowest_symbols": slowest_symbols,
+            "weights": settings.weights, "thresholds": {"min_score": settings.min_score}}
     db.finish_scan(conn, scan_id, status, len(analyses), len(opportunities), len(new_signals), errors[:30], meta)
     db.set_kv(conn, "last_opportunities", opportunities[:80])
     db.set_kv(conn, "last_regime", regime)
     db.set_kv(conn, "last_scan_meta", {"scan_id": scan_id, "finished_at": utcnow_iso(), "status": status,
-                                       "duration_sec": duration, "symbols_scanned": len(analyses)})
+                                       "duration_sec": duration, "symbols_scanned": len(analyses),
+                                       "phase_timings": phase_timings, "slowest_symbols": slowest_symbols})
 
     result = {
         "scan_id": scan_id,
@@ -313,9 +344,13 @@ def run_scan(
         "errors": errors[:30],
         "market_condition": regime,
         "news_conflicts": detect_conflicts(news_items) if news_items else [],
+        "performance": {"phase_timings": phase_timings, "slowest_symbols": slowest_symbols},
     }
     if publish:
+        publish_started = time.perf_counter()
         result["artifacts"] = publish_artifacts(conn, result, settings, analyses=analyses, manager=manager)
+        phase_timings["publish_sec"] = round(time.perf_counter() - publish_started, 3)
+        result["performance"]["phase_timings"] = phase_timings
     return result
 
 
@@ -401,6 +436,7 @@ def publish_artifacts(conn, scan_result: Dict[str, Any], settings: Optional[Sett
             "duration_sec": scan_result.get("duration_sec"),
             "symbols_scanned": scan_result.get("symbols_scanned"),
             "errors": scan_result.get("errors", []),
+            "performance": scan_result.get("performance", {}),
         },
         "market_condition": scan_result.get("market_condition"),
         "opportunities": scan_result.get("opportunities", [])[:60],
