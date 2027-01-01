@@ -54,6 +54,8 @@ def _ensure_paper_trade_columns(conn: sqlite3.Connection) -> None:
         "tp3_exit_price": "REAL",
         "fee_bps": "REAL NOT NULL DEFAULT 5.0",
         "slippage_bps": "REAL NOT NULL DEFAULT 3.0",
+        "remaining_pct": "REAL NOT NULL DEFAULT 100",
+        "exits_json": "TEXT NOT NULL DEFAULT '[]'",
     }
     for name, declaration in additions.items():
         if name not in existing:
@@ -386,26 +388,41 @@ def record_notification(conn: sqlite3.Connection, dedup_key: str, event: str,
 
 
 # --------------------------------------------------------------------------- paper trades
-def get_paper_trades(conn: sqlite3.Connection, status: Optional[Iterable[str]] = None) -> List[Dict[str, Any]]:
+def get_paper_trades(
+    conn: sqlite3.Connection,
+    status: Optional[Iterable[str]] = None,
+    limit: Optional[int] = None,
+) -> List[Dict[str, Any]]:
     if status:
         statuses = list(status)
         marks = ",".join("?" for _ in statuses)
-        rows = conn.execute(f"SELECT * FROM paper_trades WHERE status IN ({marks})", statuses).fetchall()
+        query = f"SELECT * FROM paper_trades WHERE status IN ({marks}) ORDER BY opened_at DESC"
+        params: tuple[Any, ...] = tuple(statuses)
     else:
-        rows = conn.execute("SELECT * FROM paper_trades ORDER BY opened_at DESC").fetchall()
+        query = "SELECT * FROM paper_trades ORDER BY opened_at DESC"
+        params = ()
+    if limit is not None:
+        query += " LIMIT ?"
+        params += (max(1, min(int(limit), 10000)),)
+    rows = conn.execute(query, params).fetchall()
     return [dict(r) for r in rows]
 
 
 def upsert_paper_trade(conn: sqlite3.Connection, trade: Dict[str, Any]) -> None:
-    cols = ["id", "signal_id", "symbol", "exchange", "direction", "entry_low", "entry_high",
-            "entry_price", "stop_loss", "tp1", "tp2", "tp3", "opened_at", "closed_at",
-            "status", "exit_price", "pnl_pct", "notes", "remaining_fraction",
-            "realized_pnl_pct", "tp1_exit_price", "tp2_exit_price", "tp3_exit_price",
-            "fee_bps", "slippage_bps"]
-    defaults = {"remaining_fraction": 1.0, "realized_pnl_pct": 0.0, "fee_bps": 5.0, "slippage_bps": 3.0}
-    values = [trade.get(c) if trade.get(c) is not None else defaults.get(c) for c in cols]
+    cols = [
+        "id", "signal_id", "symbol", "exchange", "direction", "entry_low", "entry_high",
+        "entry_price", "stop_loss", "tp1", "tp2", "tp3", "opened_at", "closed_at",
+        "status", "exit_price", "pnl_pct", "notes", "remaining_fraction",
+        "realized_pnl_pct", "tp1_exit_price", "tp2_exit_price", "tp3_exit_price",
+        "fee_bps", "slippage_bps", "remaining_pct", "exits_json",
+    ]
+    defaults = {
+        "remaining_fraction": 1.0, "realized_pnl_pct": 0.0, "fee_bps": 5.0,
+        "slippage_bps": 3.0, "remaining_pct": 100.0, "exits_json": "[]",
+    }
+    values = [trade.get(name) if trade.get(name) is not None else defaults.get(name) for name in cols]
     marks = ",".join("?" for _ in cols)
-    updates = ",".join(f"{c}=excluded.{c}" for c in cols if c != "id")
+    updates = ",".join(f"{name}=excluded.{name}" for name in cols if name != "id")
     conn.execute(
         f"INSERT INTO paper_trades ({','.join(cols)}) VALUES ({marks}) "
         f"ON CONFLICT(id) DO UPDATE SET {updates}",
@@ -413,62 +430,3 @@ def upsert_paper_trade(conn: sqlite3.Connection, trade: Dict[str, Any]) -> None:
     )
     conn.commit()
 
-
-# --------------------------------------------------------------------------- backtests
-def save_backtest(conn: sqlite3.Connection, bt_id: str, symbol: str, exchange: str,
-                  timeframe: str, params: Dict[str, Any], metrics: Dict[str, Any],
-                  equity_curve: List[float]) -> None:
-    conn.execute(
-        """INSERT INTO backtests (id, created_at, symbol, exchange, timeframe, params, metrics, equity_curve)
-           VALUES (?,?,?,?,?,?,?,?)
-           ON CONFLICT(id) DO UPDATE SET metrics=excluded.metrics, equity_curve=excluded.equity_curve""",
-        (bt_id, utcnow_iso(), symbol, exchange, timeframe, json.dumps(params),
-         json.dumps(metrics), json.dumps(equity_curve)),
-    )
-    conn.commit()
-
-
-def latest_backtest(conn: sqlite3.Connection) -> Optional[Dict[str, Any]]:
-    row = conn.execute("SELECT * FROM backtests ORDER BY created_at DESC LIMIT 1").fetchone()
-    if not row:
-        return None
-    d = dict(row)
-    for key in ("params", "metrics", "equity_curve"):
-        try:
-            d[key] = json.loads(d[key]) if d.get(key) else None
-        except (json.JSONDecodeError, TypeError):
-            d[key] = None
-    return d
-
-
-# --------------------------------------------------------------------------- news
-def upsert_news(conn: sqlite3.Connection, item: Dict[str, Any]) -> None:
-    conn.execute(
-        """INSERT INTO news_items (id, published_at, source, title, url, symbols, classification,
-                                   sentiment, summary, fetched_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?)
-           ON CONFLICT(id) DO UPDATE SET
-             classification=excluded.classification, sentiment=excluded.sentiment,
-             summary=excluded.summary, fetched_at=excluded.fetched_at""",
-        (
-            item["id"], item.get("published_at"), item.get("source"), item["title"], item["url"],
-            json.dumps(item.get("symbols") or []), item.get("classification"),
-            item.get("sentiment"), item.get("summary"), utcnow_iso(),
-        ),
-    )
-    conn.commit()
-
-
-def list_news(conn: sqlite3.Connection, symbol: Optional[str] = None, limit: int = 30) -> List[Dict[str, Any]]:
-    rows = conn.execute("SELECT * FROM news_items ORDER BY published_at DESC LIMIT ?", (max(limit * 3, 50),)).fetchall()
-    out: List[Dict[str, Any]] = []
-    for r in rows:
-        d = dict(r)
-        try:
-            d["symbols"] = json.loads(d.get("symbols") or "[]")
-        except (json.JSONDecodeError, TypeError):
-            d["symbols"] = []
-        if symbol and symbol.upper() not in [s.upper() for s in d["symbols"]]:
-            continue
-        out.append(d)
-    return out[:limit]
