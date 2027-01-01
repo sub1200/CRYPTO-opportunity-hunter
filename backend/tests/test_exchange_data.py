@@ -33,3 +33,17 @@ def test_float_conversion_rejects_non_finite_values():
     assert _to_float(float("-inf")) is None
     assert _to_float(float("nan")) is None
     assert _to_float("12.5") == 12.5
+
+
+def test_top_symbols_handles_malformed_quote_volume(monkeypatch):
+    manager = ExchangeManager(Settings(exchanges=[], market_types=["spot"]))
+    monkeypatch.setattr(manager, "list_pairs", lambda exchange, market_type: ["GOOD/USDT", "BAD/USDT"])
+    monkeypatch.setattr(manager, "fetch_tickers", lambda exchange, market_type: {
+        "GOOD/USDT": {"quoteVolume": None, "baseVolume": "2", "last": "5"},
+        "BAD/USDT": {"quoteVolume": float("inf"), "baseVolume": "nan", "last": "5"},
+    })
+
+    rows = manager.top_symbols("fake", "spot", limit=10, min_quote_volume=0)
+
+    assert [row["symbol"] for row in rows] == ["GOOD/USDT"]
+    assert rows[0]["quote_volume_24h"] == 10.0
