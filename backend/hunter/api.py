@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__, db
-from .bingx_stream import BingXMarketStream
+from .stream_hub import BingXStreamHub
 from .config import Settings, get_settings
 from .engine import analyze_symbol
 from .exchanges import ExchangeManager
@@ -45,6 +45,7 @@ def create_app(
         "manager": manager,
         "analysis_cache": {},
         "rate": {},
+        "stream_hub": BingXStreamHub(),
     }
 
     app = FastAPI(
@@ -133,9 +134,11 @@ def create_app(
             return
 
         await websocket.accept()
-        stream = BingXMarketStream(market_type, channels)
+        hub: BingXStreamHub = shared["stream_hub"]
+        subscription, queue = await hub.subscribe(market_type, channels)
         try:
-            async for event in stream.messages():
+            while True:
+                event = await queue.get()
                 await websocket.send_json(event)
         except WebSocketDisconnect:
             return
@@ -145,6 +148,8 @@ def create_app(
                 await websocket.close(code=1011, reason="Market stream unavailable")
             except Exception:
                 pass
+        finally:
+            await hub.unsubscribe(subscription, queue)
 
     # ------------------------------------------------------------------ routes
     @app.get("/")
