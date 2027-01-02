@@ -73,6 +73,8 @@ def test_root_and_openapi():
     assert "/api/v1/analysis/{symbol}" in spec["paths"]
     assert "/api/v1/vst/orders" in spec["paths"]
     assert "/api/v1/vst/orders/{order_id}" in spec["paths"]
+    assert "/api/v1/vst/orders" in spec["paths"]
+    assert "/api/v1/vst/positions/close" in spec["paths"]
 
 
 def test_signals_list_and_detail():
@@ -236,3 +238,23 @@ def test_vst_order_status_route_rejects_bad_order_id_before_upstream(monkeypatch
     )
     assert response.status_code == 422
     assert response.json()["error"] == "invalid_order_id"
+
+
+
+def test_vst_close_position_requires_confirmation_before_auth():
+    client, _ = _make_client()
+    response = client.post(
+        "/api/v1/vst/positions/close",
+        json={"position_id": "123", "confirmation": "yes"},
+    )
+    assert response.status_code == 400
+    assert response.json()["error"] == "confirmation_required"
+
+
+def test_vst_close_position_rejects_malformed_position_id():
+    client, _ = _make_client()
+    response = client.post(
+        "/api/v1/vst/positions/close",
+        json={"position_id": "123&x=1", "confirmation": "CLOSE VST DEMO POSITION"},
+    )
+    assert response.status_code == 422
