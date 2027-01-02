@@ -742,8 +742,8 @@ class _VstDemoScreenState extends State<VstDemoScreen> {
           const SizedBox(height: 8),
           Text(
             _t(
-              'Order history is not yet exposed by the backend. Use order ID lookup for an order returned by BingX. Closing a position is not provided as a separate button in this build.',
-              'سجل الأوامر الكامل غير متاح بعد من الخادم. استخدم الاستعلام بمعرّف الأمر الذي تعيده BingX. لا يوجد زر مستقل لإغلاق المركز في هذه النسخة.',
+              'Order history is scoped to the selected BTC/ETH pair and the exchange recent-history window. Close requests target one numeric position ID only. Verify the position list after every close request.',
+              'سجل الأوامر محصور بزوج BTC/ETH المختار وبالفترة الحديثة لدى المنصة. طلب الإغلاق يستهدف معرّف مركز رقمي واحداً فقط. تحقق من قائمة المراكز بعد كل طلب إغلاق.',
             ),
             style: const TextStyle(fontSize: 11, color: AppColors.muted),
           ),
