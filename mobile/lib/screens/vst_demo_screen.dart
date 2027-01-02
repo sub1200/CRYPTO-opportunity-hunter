@@ -19,6 +19,7 @@ class _VstDemoScreenState extends State<VstDemoScreen> {
   final _quantity = TextEditingController(text: '0.001');
   final _claimAmount = TextEditingController(text: '10000');
   final _orderId = TextEditingController();
+  final _positionId = TextEditingController();
 
   String _symbol = 'BTC-USDT';
   String _side = 'BUY';
@@ -31,6 +32,7 @@ class _VstDemoScreenState extends State<VstDemoScreen> {
   Map<String, dynamic>? _positions;
   Map<String, dynamic>? _lastAction;
   Map<String, dynamic>? _order;
+  Map<String, dynamic>? _history;
 
   bool get _arabic => Localizations.localeOf(context).languageCode == 'ar';
   String _t(String en, String ar) => _arabic ? ar : en;
@@ -50,6 +52,7 @@ class _VstDemoScreenState extends State<VstDemoScreen> {
     _quantity.dispose();
     _claimAmount.dispose();
     _orderId.dispose();
+    _positionId.dispose();
     super.dispose();
   }
 
@@ -167,6 +170,44 @@ class _VstDemoScreenState extends State<VstDemoScreen> {
         ));
       }
     }
+  }
+
+  Future<void> _loadHistory() => _run(() async {
+        final result = await _api.orderHistory(
+          _baseUrl.text,
+          _token.text,
+          symbol: _lookupSymbol,
+          limit: 50,
+        );
+        if (mounted) setState(() => _history = result);
+      });
+
+  Future<void> _closePosition() async {
+    final id = _positionId.text.trim();
+    final numericId = int.tryParse(id);
+    if (numericId == null || id.isEmpty || id.length > 24) {
+      setState(() => _error = _t(
+        'Enter a numeric position ID from the positions list.',
+        'أدخل معرّف مركز رقمي من قائمة المراكز.',
+      ));
+      return;
+    }
+    if (!await _confirm(
+      _t('Close this demo position?', 'إغلاق هذا المركز التجريبي؟'),
+      _t(
+        'Only position ID $id will be submitted for market close on BingX VST. This cannot be undone.',
+        'سيتم إرسال طلب إغلاق سوق للمركز ذي المعرّف $id فقط على BingX VST. لا يمكن التراجع عن ذلك.',
+      ),
+    )) return;
+    await _run(() async {
+      final result = await _api.closePosition(
+        _baseUrl.text,
+        _token.text,
+        positionId: id,
+      );
+      if (mounted) setState(() => _lastAction = result);
+      await _refreshAfterAction();
+    });
   }
 
   Future<void> _lookupOrder() => _run(() async {
@@ -378,6 +419,53 @@ class _VstDemoScreenState extends State<VstDemoScreen> {
             ),
           ),
           _section(
+            _t('Order history (last 7 days)', 'سجل الأوامر (آخر ٧ أيام)'),
+            Column(
+              children: [
+                DropdownButtonFormField<String>(
+                  value: _lookupSymbol,
+                  decoration: InputDecoration(labelText: _t('History symbol', 'زوج السجل')),
+                  items: const [
+                    DropdownMenuItem(value: 'BTC-USDT', child: Text('BTC-USDT')),
+                    DropdownMenuItem(value: 'ETH-USDT', child: Text('ETH-USDT')),
+                  ],
+                  onChanged: (v) => setState(() => _lookupSymbol = v ?? 'BTC-USDT'),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  onPressed: _busy || _token.text.trim().isEmpty ? null : _loadHistory,
+                  child: Text(_t('Load order history', 'جلب سجل الأوامر')),
+                ),
+                _json(_history),
+              ],
+            ),
+          ),
+          _section(
+            _t('Close one demo position', 'إغلاق مركز تجريبي واحد'),
+            Column(
+              children: [
+                Text(
+                  _t('Copy the exact numeric positionId from Open positions above. This closes only that position at market price.', 'انسخ positionId الرقمي كما هو من قائمة المراكز أعلاه. سيتم إغلاق هذا المركز وحده بسعر السوق.'),
+                  style: const TextStyle(fontSize: 11, color: AppColors.muted),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _positionId,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(labelText: _t('Position ID', 'معرّف المركز')),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton(
+                    onPressed: _busy || !enabled || _token.text.trim().isEmpty ? null : _closePosition,
+                    child: Text(_t('Close this VST position', 'إغلاق هذا المركز التجريبي')),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          _section(
             _t('Check order status', 'التحقق من حالة الأمر'),
             Column(
               children: [
@@ -410,8 +498,8 @@ class _VstDemoScreenState extends State<VstDemoScreen> {
           const SizedBox(height: 8),
           Text(
             _t(
-              'Order history is not yet exposed by the backend. Use order ID lookup for an order returned by BingX. Closing a position is not provided as a separate button in this build.',
-              'سجل الأوامر الكامل غير متاح بعد من الخادم. استخدم الاستعلام بمعرّف الأمر الذي تعيده BingX. لا يوجد زر مستقل لإغلاق المركز في هذه النسخة.',
+              'Order history is limited to the selected BTC/ETH pair and the exchange default recent window. Close-position requests are single-ID only; always refresh and verify the resulting position state.',
+              'سجل الأوامر محدود بزوج BTC/ETH المختار وبالفترة الحديثة الافتراضية للمنصة. إغلاق المراكز يتم بمعرّف واحد فقط؛ حدّث البيانات وتحقق من حالة المركز بعد الطلب.',
             ),
             style: const TextStyle(fontSize: 11, color: AppColors.muted),
           ),

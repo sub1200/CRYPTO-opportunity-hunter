@@ -41,6 +41,11 @@ class VSTOrderRequest(BaseModel):
     confirmation: str = Field(max_length=64)
 
 
+class VSTClosePositionRequest(BaseModel):
+    position_id: str = Field(pattern=r"^[0-9]{1,24}$")
+    confirmation: str = Field(max_length=64)
+
+
 def _normalise_symbol(symbol: str, quote: str) -> str:
     s = symbol.strip().upper()
     if "/" in s:
@@ -232,6 +237,40 @@ def create_app(
             return {"environment": "VST_DEMO", "order": client.order_status(symbol, order_id)}
         except (BingXVSTError, ValueError) as exc:
             raise HTTPException(status_code=502, detail={"error": "vst_order_query_failed", "detail": str(exc)}) from exc
+        finally:
+            client.close()
+
+    @app.get("/api/v1/vst/orders")
+    def vst_order_history(
+        symbol: str = Query(..., pattern=r"^(BTC|ETH)-USDT$"),
+        limit: int = Query(50, ge=1, le=100),
+        x_hunter_vst_token: Optional[str] = Header(None, alias="X-Hunter-VST-Token"),
+    ):
+        client = get_vst_client(x_hunter_vst_token)
+        try:
+            return {"environment": "VST_DEMO", "symbol": symbol, "orders": client.order_history(symbol, limit)}
+        except (BingXVSTError, ValueError) as exc:
+            raise HTTPException(status_code=502, detail={"error": "vst_order_history_failed", "detail": str(exc)}) from exc
+        finally:
+            client.close()
+
+    @app.post("/api/v1/vst/positions/close")
+    def vst_close_position(
+        payload: VSTClosePositionRequest,
+        x_hunter_vst_token: Optional[str] = Header(None, alias="X-Hunter-VST-Token"),
+    ):
+        if payload.confirmation != "CLOSE VST DEMO POSITION":
+            raise HTTPException(status_code=400, detail={"error": "confirmation_required", "detail": "CLOSE VST DEMO POSITION"})
+        client = get_vst_client(x_hunter_vst_token)
+        try:
+            return {
+                "environment": "VST_DEMO",
+                "accepted": True,
+                "result": client.close_position(payload.position_id, payload.confirmation),
+                "note": "Close request submitted for the specified demo position only. Verify position and order status.",
+            }
+        except (BingXVSTError, ValueError) as exc:
+            raise HTTPException(status_code=502, detail={"error": "vst_position_close_failed", "detail": str(exc)}) from exc
         finally:
             client.close()
 

@@ -82,6 +82,34 @@ class VstDemoApi {
   Future<Map<String, dynamic>> positions(String baseUrl, String token) =>
       _send(baseUrl, '/api/v1/vst/positions', token: token);
 
+  Future<Map<String, dynamic>> orderHistory(
+    String baseUrl,
+    String token, {
+    required String symbol,
+    int limit = 50,
+  }) =>
+      _send(
+        baseUrl,
+        '/api/v1/vst/orders?symbol=$symbol&limit=$limit',
+        token: token,
+      );
+
+  Future<Map<String, dynamic>> closePosition(
+    String baseUrl,
+    String token, {
+    required String positionId,
+  }) =>
+      _send(
+        baseUrl,
+        '/api/v1/vst/positions/close',
+        token: token,
+        method: 'POST',
+        body: {
+          'position_id': positionId,
+          'confirmation': 'CLOSE VST DEMO POSITION',
+        },
+      );
+
   Future<Map<String, dynamic>> claim(
     String baseUrl,
     String token,
@@ -139,3 +167,5 @@ class VstApiException implements Exception {
   @override
   String toString() => message;
 }
+
+

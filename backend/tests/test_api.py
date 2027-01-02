@@ -73,6 +73,8 @@ def test_root_and_openapi():
     assert "/api/v1/analysis/{symbol}" in spec["paths"]
     assert "/api/v1/vst/orders" in spec["paths"]
     assert "/api/v1/vst/orders/{order_id}" in spec["paths"]
+    assert "/api/v1/vst/orders" in spec["paths"]
+    assert "/api/v1/vst/positions/close" in spec["paths"]
 
 
 def test_signals_list_and_detail():
@@ -236,3 +238,69 @@ def test_vst_order_status_route_rejects_bad_order_id_before_upstream(monkeypatch
     )
     assert response.status_code == 422
     assert response.json()["error"] == "invalid_order_id"
+
+
+
+def test_vst_close_position_requires_confirmation_before_auth():
+    client, _ = _make_client()
+    response = client.post(
+        "/api/v1/vst/positions/close",
+        json={"position_id": "123", "confirmation": "yes"},
+    )
+    assert response.status_code == 400
+    assert response.json()["error"] == "confirmation_required"
+
+
+def test_vst_close_position_rejects_malformed_position_id():
+    client, _ = _make_client()
+    response = client.post(
+        "/api/v1/vst/positions/close",
+        json={"position_id": "123&x=1", "confirmation": "CLOSE VST DEMO POSITION"},
+    )
+    assert response.status_code == 422
+
+
+
+def test_vst_order_history_endpoint_is_authenticated_and_symbol_scoped(monkeypatch):
+    from hunter import api as api_module
+
+    class FakeVST:
+        def order_history(self, symbol, limit):
+            assert symbol == "BTC-USDT"
+            assert limit == 25
+            return [{"orderId": "123"}]
+        def close(self):
+            pass
+
+    monkeypatch.setenv("HUNTER_VST_ACCESS_TOKEN", "test-token")
+    monkeypatch.setattr(api_module.BingXVSTClient, "from_env", classmethod(lambda cls: FakeVST()))
+    client, _ = _make_client()
+    response = client.get(
+        "/api/v1/vst/orders?symbol=BTC-USDT&limit=25",
+        headers={"X-Hunter-VST-Token": "test-token"},
+    )
+    assert response.status_code == 200
+    assert response.json()["orders"][0]["orderId"] == "123"
+
+
+def test_vst_close_position_endpoint_submits_only_selected_id(monkeypatch):
+    from hunter import api as api_module
+
+    class FakeVST:
+        def close_position(self, position_id, confirmation):
+            assert position_id == "123456"
+            assert confirmation == "CLOSE VST DEMO POSITION"
+            return {"orderId": 999, "positionId": position_id}
+        def close(self):
+            pass
+
+    monkeypatch.setenv("HUNTER_VST_ACCESS_TOKEN", "test-token")
+    monkeypatch.setattr(api_module.BingXVSTClient, "from_env", classmethod(lambda cls: FakeVST()))
+    client, _ = _make_client()
+    response = client.post(
+        "/api/v1/vst/positions/close",
+        headers={"X-Hunter-VST-Token": "test-token"},
+        json={"position_id": "123456", "confirmation": "CLOSE VST DEMO POSITION"},
+    )
+    assert response.status_code == 200
+    assert response.json()["result"]["positionId"] == "123456"
