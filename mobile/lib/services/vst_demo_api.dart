@@ -49,7 +49,10 @@ class VstDemoApi {
             .timeout(const Duration(seconds: 15));
       }
     } catch (e) {
-      throw VstApiException('Network request failed: ${e.runtimeType}');
+      final ambiguity = method == 'POST'
+          ? ' POST outcome may be unknown; reconcile with BingX before retrying.'
+          : '';
+      throw VstApiException('Network request failed: ${e.runtimeType}.$ambiguity');
     }
 
     dynamic decoded;
