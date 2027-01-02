@@ -59,8 +59,8 @@ void main() {
           throwsA(isA<VstApiException>().having((e) => e.statusCode, 'statusCode', 401)));
       api.close();
     });
-  });
-test('order history is scoped to the requested symbol', () async {
+
+    test('order history is scoped to the requested symbol', () async {
     final api = VstDemoApi(client: MockClient((request) async {
       expect(request.url.path, '/api/v1/vst/orders');
       expect(request.url.queryParameters['symbol'], 'BTC-USDT');
