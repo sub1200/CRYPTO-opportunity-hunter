@@ -41,7 +41,9 @@ All private routes require X-Hunter-VST-Token: the value of HUNTER_VST_ACCESS_TO
 | GET | /api/v1/vst/positions | VST demo positions |
 | POST | /api/v1/vst/claim | Claim virtual funds |
 | POST | /api/v1/vst/orders | Submit a VST demo market order |
-| GET | /api/v1/vst/orders/{order_id}?symbol=BTC-USDT | Query order status |
+| GET | /api/v1/vst/orders/{order_id}?symbol=BTC-USDT | Query one order status |
+| GET | /api/v1/vst/orders?symbol=BTC-USDT&limit=50 | Query recent order history for one allowed symbol (up to 100) |
+| POST | /api/v1/vst/positions/close | Close one specific demo position by numeric position ID |
 
 Claim body example:
 
@@ -77,8 +79,12 @@ The exact order confirmation is intentionally required. The server independently
 
 ## Known limitations in this first backend milestone
 
-- This is a backend API milestone, not yet a Flutter trading screen.
+- The Flutter VST screen provides status, balance, positions, VST claim, market orders, order status, recent order history, and single-position close.
+- Order history is symbol-scoped to BTC-USDT or ETH-USDT and uses BingX's default recent-history window (normally seven days); the app caps the returned list at 100.
+- Position close targets one numeric positionId only; there is deliberately no close-all endpoint. Confirm the position ID against the latest positions response before submitting.
+- A successful close request must still be reconciled against the refreshed positions and order status; an HTTP 200 response does not itself prove the position is fully closed.
 - No order book execution simulation, limit orders, TP/SL attachment, funding reconciliation, or multi-user account isolation is implemented.
 - No AI-driven order placement is connected.
 - No live-trading endpoint exists in this module.
 - BingX demo account eligibility and API permissions must be verified by the account owner. The integration does not bypass regional restrictions.
+- The close-position API endpoint is selected from BingX's USDT-M perpetual API reference and sent only to the VST host; actual availability/behavior for the user's VST account still needs a controlled account-side test.
