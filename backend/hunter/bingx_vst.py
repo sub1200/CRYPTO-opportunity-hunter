@@ -125,6 +125,28 @@ class BingXVSTClient:
             {"symbol": symbol, "orderId": order_id},
         )
 
+    def order_history(self, symbol: str, limit: int = 50) -> Any:
+        if symbol not in ALLOWED_SYMBOLS:
+            raise ValueError("Only BTC-USDT and ETH-USDT order history is enabled")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise ValueError("Order history limit must be between 1 and 100")
+        return self._request(
+            "GET",
+            "/openApi/swap/v2/trade/allOrders",
+            {"symbol": symbol, "limit": limit},
+        )
+
+    def close_position(self, position_id: str, confirmation: str) -> Any:
+        if confirmation != "CLOSE VST DEMO POSITION":
+            raise ValueError("Explicit VST position close confirmation is required")
+        if not isinstance(position_id, str) or not position_id.isdigit() or len(position_id) > 24:
+            raise ValueError("Invalid VST position ID")
+        return self._request(
+            "POST",
+            "/openApi/swap/v1/trade/closePosition",
+            {"positionId": position_id},
+        )
+
     def claim_vst(self, amount: int, confirmation: str) -> Any:
         if confirmation != VST_CONFIRM_CLAIM:
             raise ValueError("Explicit VST funds confirmation is required")
