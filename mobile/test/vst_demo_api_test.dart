@@ -60,10 +60,7 @@ void main() {
       api.close();
     });
   });
-}
-
-
-  test('order history is scoped to the requested symbol', () async {
+test('order history is scoped to the requested symbol', () async {
     final api = VstDemoApi(client: MockClient((request) async {
       expect(request.url.path, '/api/v1/vst/orders');
       expect(request.url.queryParameters['symbol'], 'BTC-USDT');
@@ -87,3 +84,5 @@ void main() {
     expect((await api.closePosition('http://localhost:8000', 't', positionId: '123456'))['accepted'], isTrue);
     api.close();
   });
+  });
+}
