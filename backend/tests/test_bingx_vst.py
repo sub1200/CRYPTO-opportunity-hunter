@@ -125,3 +125,39 @@ def test_vst_post_timeout_is_not_retried_or_reported_as_success():
         client.claim_vst(10000, VST_CONFIRM_CLAIM)
     assert len(calls) == 1
     client.close()
+
+
+def test_vst_order_history_is_symbol_scoped_and_limited():
+    seen = []
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json={"code": 0, "data": [{"orderId": "123"}]})
+    client = _client(handler)
+    assert client.order_history("BTC-USDT", 25) == [{"orderId": "123"}]
+    assert seen[0].url.path.endswith("/trade/allOrders")
+    assert seen[0].url.params["symbol"] == "BTC-USDT"
+    assert seen[0].url.params["limit"] == "25"
+    with pytest.raises(ValueError):
+        client.order_history("SOL-USDT", 25)
+    with pytest.raises(ValueError):
+        client.order_history("BTC-USDT", 101)
+    client.close()
+
+
+def test_vst_close_position_is_single_id_scoped_and_confirmed():
+    seen = []
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json={"code": 0, "data": {"orderId": 456, "positionId": "123"}})
+    client = _client(handler)
+    with pytest.raises(ValueError):
+        client.close_position("123", "yes")
+    with pytest.raises(ValueError):
+        client.close_position("123&symbol=ETH-USDT", "CLOSE VST DEMO POSITION")
+    assert not seen
+    result = client.close_position("123", "CLOSE VST DEMO POSITION")
+    assert result["positionId"] == "123"
+    assert seen[0].url.host == "open-api-vst.bingx.com"
+    assert seen[0].url.path.endswith("/trade/closePosition")
+    assert parse_qs(seen[0].content.decode())["positionId"] == ["123"]
+    client.close()
