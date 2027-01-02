@@ -182,9 +182,45 @@ class _VstDemoScreenState extends State<VstDemoScreen> {
         if (mounted) setState(() => _history = result);
       });
 
+  Future<void> _loadHistory() => _run(() async {
+        final result = await _api.orderHistory(
+          _baseUrl.text,
+          _token.text,
+          symbol: _lookupSymbol,
+          limit: 50,
+        );
+        if (mounted) setState(() => _history = result);
+      });
+
   Future<void> _closePosition() async {
     final id = _positionId.text.trim();
-    if (!RegExp(r'^[0-9]{1,24}
+    final numericId = int.tryParse(id);
+    if (numericId == null || id.isEmpty || id.length > 24) {
+      setState(() => _error = _t(
+        'Enter a numeric position ID from the positions list.',
+        'أدخل معرّف مركز رقمي من قائمة المراكز.',
+      ));
+      return;
+    }
+    if (!await _confirm(
+      _t('Close this demo position?', 'إغلاق هذا المركز التجريبي؟'),
+      _t(
+        'Only position ID $id will be submitted for market close on BingX VST. This cannot be undone.',
+        'سيتم إرسال طلب إغلاق سوق للمركز ذي المعرّف $id فقط على BingX VST. لا يمكن التراجع عن ذلك.',
+      ),
+    )) return;
+    await _run(() async {
+      final result = await _api.closePosition(
+        _baseUrl.text,
+        _token.text,
+        positionId: id,
+      );
+      if (mounted) setState(() => _lastAction = result);
+      await _refreshAfterAction();
+    });
+  }
+
+  Future<void> _lookupOrder() => _run(() async {
         final id = _orderId.text.trim();
         if (id.isEmpty) throw const VstApiException('Enter an order ID');
         final result = await _api.orderStatus(
