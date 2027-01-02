@@ -61,3 +61,29 @@ void main() {
     });
   });
 }
+
+
+  test('order history is scoped to the requested symbol', () async {
+    final api = VstDemoApi(client: MockClient((request) async {
+      expect(request.url.path, '/api/v1/vst/orders');
+      expect(request.url.queryParameters['symbol'], 'BTC-USDT');
+      expect(request.url.queryParameters['limit'], '50');
+      expect(request.headers['X-Hunter-VST-Token'], 't');
+      return http.Response(jsonEncode({'orders': []}), 200);
+    }));
+    expect((await api.orderHistory('http://localhost:8000', 't', symbol: 'BTC-USDT'))['orders'], isEmpty);
+    api.close();
+  });
+
+  test('close position sends one exact position ID and confirmation', () async {
+    final api = VstDemoApi(client: MockClient((request) async {
+      expect(request.method, 'POST');
+      expect(request.url.path, '/api/v1/vst/positions/close');
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      expect(body['position_id'], '123456');
+      expect(body['confirmation'], 'CLOSE VST DEMO POSITION');
+      return http.Response(jsonEncode({'accepted': true}), 200);
+    }));
+    expect((await api.closePosition('http://localhost:8000', 't', positionId: '123456'))['accepted'], isTrue);
+    api.close();
+  });
