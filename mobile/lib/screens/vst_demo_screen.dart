@@ -146,15 +146,26 @@ class _VstDemoScreenState extends State<VstDemoScreen> {
   }
 
   Future<void> _refreshAfterAction() async {
-    final status = await _api.status(_baseUrl.text);
-    final balance = await _api.balance(_baseUrl.text, _token.text);
-    final positions = await _api.positions(_baseUrl.text, _token.text);
-    if (mounted) {
-      setState(() {
-        _status = status;
-        _balance = balance;
-        _positions = positions;
-      });
+    try {
+      final status = await _api.status(_baseUrl.text);
+      final balance = await _api.balance(_baseUrl.text, _token.text);
+      final positions = await _api.positions(_baseUrl.text, _token.text);
+      if (mounted) {
+        setState(() {
+          _status = status;
+          _balance = balance;
+          _positions = positions;
+        });
+      }
+    } catch (_) {
+      // Do not turn a successful write into an apparent failed order: retrying
+      // a market order after a failed follow-up read could duplicate exposure.
+      if (mounted) {
+        setState(() => _error = _t(
+          'Action was submitted, but account refresh failed. Check order status before retrying.',
+          'تم إرسال العملية، لكن تعذّر تحديث الحساب. تحقّق من حالة الأمر قبل إعادة المحاولة.',
+        ));
+      }
     }
   }
 
